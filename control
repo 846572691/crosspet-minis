@@ -1,0 +1,9 @@
+Package: com.crosspet.minis
+Name: CrossPet Minis
+Version: 2.0.0
+Architecture: iphoneos-arm64
+Description: CrossPet Minis + MinisPip (小橘) merged — model-aware desk pet (10 characters) + pixel cat with 48 actions, home, post office, glyph rain and world effects.
+Maintainer: local build
+Author: built on CrossPet art by lokicorvus
+Section: Tweaks
+Depends: firmware (>= 15.0), mobilesubstrate

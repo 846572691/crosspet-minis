@@ -1,0 +1,14 @@
+chars: claude, gpt, deepseek, gemini, glm, qwen, kimi, grok, doubao, minimax
+entries: 361
+blob size: 13.31 MB (13305307 bytes)
+  claude    37 frames  1.46 MB
+  gpt       36 frames  1.12 MB
+  deepseek  36 frames  1.10 MB
+  gemini    35 frames  1.38 MB
+  glm       36 frames  1.25 MB
+  qwen      36 frames  1.62 MB
+  kimi      36 frames  1.24 MB
+  grok      36 frames  1.58 MB
+  doubao    36 frames  1.36 MB
+  minimax   36 frames  1.14 MB
+poses absent from the pack (runtime falls back): {"claude": ["pat", "happy", "sleeping", "reading"], "gpt": ["pat-2", "happy-2", "thinking-2", "sleeping-2", "reading-2"], "deepseek": ["pat-2", "happy-2", "thinking-2", "sleeping-2", "reading-2"], "gemini": ["idle-blink", "pat-2", "happy-2", "thinking-2", "sleeping-2", "reading-2"], "glm": ["pat-2", "happy-2", "thinking-2", "sleeping-2", "reading-2"], "qwen": ["pat-2", "happy-2", "thinking-2", "sleeping-2", "reading-2"], "kimi": ["pat-2", "happy-2", "thinking-2", "sleeping-2", "reading-2"], "grok": ["pat-2", "happy-2", "thinking-2", "sleeping-2", "reading-2"], "doubao": ["pat-2", "happy-2", "thinking-2", "sleeping-2", "reading-2"], "minimax": ["pat-2", "happy-2", "thinking-2", "sleeping-2", "reading-2"]}
