@@ -1,0 +1,15 @@
+# build artifacts
+.theos/
+packages/
+stage/
+stage-*/
+dist/
+*.deb
+*.dylib
+*.o
+*.dSYM/
+*.tar.gz
+*.zip
+__pycache__/
+*.pyc
+.DS_Store
