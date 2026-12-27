@@ -2,9 +2,22 @@
 
 给 [Minis（OpenMinis）](https://github.com/OpenMinis/OpenMinis) 的 iOS 悬浮桌宠 dylib：识别当前聊天会话用的模型，自动换成对应角色，会动、会撒娇、会陪你玩，还能帮你改提示词。
 
+> 一个 **Minis 插件**：不越狱可注入 IPA，越狱可直接装 deb；只注入 `com.openminis.app`。
+
 > 非官方同人项目，与 OpenMinis 及 Anthropic / OpenAI / Google / DeepSeek / 智谱 / 阿里 / Moonshot / xAI / 字节 / MiniMax 官方无关。
 
 ![preview](docs/preview.png)
+
+## 关于 Minis
+
+[Minis（OpenMinis）](https://github.com/OpenMinis/OpenMinis) 是一款 iOS 上的 AI 聊天 App，可以在里面接自己的模型 provider 开会话。本插件通过 Theos dylib 注入挂在 Minis 进程里（过滤器只匹配 `com.openminis.app`），**不改动 Minis 本身**：
+
+- 读 Minis 的会话模型绑定、`provider-config.json` / `provider-config.db`、`minis.db` 的 token 用量 → 驱动桌宠换角色和升级
+- 用 Minis 里已配置好的模型/Key 来做「优化提示词」「聊两句」，不额外要求你填 API key
+- 悬浮窗挂在 Minis 的 `UIWindowScene` 上（`windowLevel` 高于键盘），不抢键盘焦点；长按菜单 / 气泡都是自绘，风格跟 Minis 对齐
+- 卸载（删 deb / 删 dylib）即完全恢复，不残留
+
+如果你还没装 Minis，先装它；这个仓库只是给 Minis 用的桌宠插件。
 
 ## 它是什么
 
