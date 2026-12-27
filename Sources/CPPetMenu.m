@@ -614,7 +614,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
     NSArray<NSDictionary *> *tiles = @[
         @{@"t": @"互动",   @"s": @"摸头 / 戳一戳",              @"i": @"hand.tap.fill",       @"c": self.accent,               @"a": @"pat"},
         @{@"t": @"投喂",   @"s": (hungry ? @"快饿扁了" : @"干饭 · 奶茶 · 点心"), @"i": @"fork.knife", @"c": UIColor.systemOrangeColor, @"a": @"__sub_feed"},
-        @{@"t": @"玩耍",   @"s": @"22 种动作 · 模式",           @"i": @"gamecontroller.fill", @"c": UIColor.systemPurpleColor, @"a": @"__sub_play"},
+        @{@"t": @"玩耍",   @"s": @"烟花 · 动作 · 模式",           @"i": @"gamecontroller.fill", @"c": UIColor.systemPurpleColor, @"a": @"__sub_play"},
         @{@"t": @"聊两句", @"s": @"听我说句话",                 @"i": @"bubble.left.fill",    @"c": UIColor.systemTealColor,   @"a": @"chat"},
     ];
     for (NSInteger i = 0; i < (NSInteger)tiles.count; i++) {
@@ -668,7 +668,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
     CPPetGroupRow *r1 = [[CPPetGroupRow alloc] initWithTitle:@"养成 / 工具"
                                                       symbol:@"sparkles.rectangle.stack"
                                                        color:self.accent
-                                                      detail:@"档案 · 签 · 专注"
+                                                      detail:@"档案 · 每日 · 工具"
                                                   disclosure:YES
                                                       action:@"__sub_care" value:nil showLine:YES];
     CPPetGroupRow *r2 = [[CPPetGroupRow alloc] initWithTitle:@"体型"
@@ -1046,18 +1046,13 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
             [[CPPetGroupRow alloc] initWithTitle:@"昨日小记" symbol:@"book.closed.fill" color:UIColor.systemBrownColor detail:@"记忆日记" disclosure:NO action:@"diary" value:nil showLine:NO],
             @"每日",
             [[CPPetGroupRow alloc] initWithTitle:@"情绪打卡" symbol:@"face.smiling" color:UIColor.systemGreenColor detail:(moodDone ? @"今日已打" : @"未打卡") disclosure:YES action:@"__sub_mood" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"心情趋势（7 天）" symbol:@"chart.line.uptrend.xyaxis" color:UIColor.systemPinkColor detail:nil disclosure:NO action:@"mood_trend" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"每日 3 个小委托" symbol:@"checklist" color:self.accent detail:nil disclosure:NO action:@"daily_quests" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"小游戏" symbol:@"dice.fill" color:UIColor.systemOrangeColor detail:@"猜拳 · 骰子 · 硬币" disclosure:YES action:@"__sub_game" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"每日幸运签" symbol:@"calendar.badge.clock" color:UIColor.systemYellowColor detail:nil disclosure:NO action:@"fortune" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"再抽一签" symbol:@"arrow.triangle.2.circlepath" color:UIColor.systemYellowColor detail:nil disclosure:NO action:@"fortune_redraw" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"魔法 8 球" symbol:@"questionmark.circle.fill" color:UIColor.systemPurpleColor detail:nil disclosure:NO action:@"magic8" value:nil showLine:NO],
+            [[CPPetGroupRow alloc] initWithTitle:@"每日幸运签" symbol:@"calendar.badge.clock" color:UIColor.systemYellowColor detail:nil disclosure:NO action:@"fortune" value:nil showLine:NO],
             @"工具",
-            [[CPPetGroupRow alloc] initWithTitle:@"25 分钟专注" symbol:@"timer" color:UIColor.systemRedColor detail:nil disclosure:NO action:@"pomodoro" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"设置昵称" symbol:@"person.crop.circle" color:self.accent detail:nil disclosure:NO action:@"nickname" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"透明穿透（点我切）" symbol:@"hand.raised.fingers.spread" color:self.accent detail:nil disclosure:NO action:@"passthrough" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"AI 说一句" symbol:@"sparkles.rectangle.stack" color:self.accent detail:nil disclosure:NO action:@"ai_say" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"我是谁" symbol:@"person.wave.2.fill" color:self.accent detail:nil disclosure:NO action:@"whoami" value:nil showLine:NO],
+            [[CPPetGroupRow alloc] initWithTitle:@"AI 说一句" symbol:@"sparkles.rectangle.stack" color:self.accent detail:nil disclosure:NO action:@"ai_say" value:nil showLine:NO],
         ]];
         return;
     }

@@ -135,6 +135,7 @@ static NSString *CPNowTimeKey(void) {
     NSMutableDictionary *st = [self loadAndDecayStats:cid];
     st[@"mood"] = @(MIN(100, [st[@"mood"] integerValue] + 6));
     [self saveStats:st forCharacter:cid];
+    [self recordQuestProgress:@"pat" delta:1];
     [self recordEvent:@"被摸了头" forCharacter:cid];
 }
 
@@ -280,23 +281,7 @@ static NSString * const kMoodLogKey = @"crosspet.mood.history";
     return replies[idx];
 }
 
-- (NSString *)moodTrendTextDays:(NSInteger)days {
-    NSArray<NSDictionary *> *hist = [self recentMoodHistoryDays:days];
-    if (hist.count == 0) return @"还没有情绪打卡记录～在「情绪打卡」里记一次试试";
-    NSMutableArray<NSString *> *parts = [NSMutableArray array];
-    for (NSDictionary *d in hist) {
-        NSString *day = d[@"day"] ?: @"";
-        if (day.length >= 5) day = [day substringFromIndex:day.length - 5];
-        [parts addObject:[NSString stringWithFormat:@"%@ %@%@", day, d[@"emoji"] ?: @"·", d[@"label"] ?: @""]];
-    }
-    return [parts componentsJoinedByString:@"   "];
-}
 
-- (NSArray<NSDictionary *> *)recentMoodHistoryDays:(NSInteger)days {
-    NSArray *hist = [[NSUserDefaults standardUserDefaults] arrayForKey:kMoodLogKey] ?: @[];
-    if (hist.count <= (NSUInteger)days) return hist;
-    return [hist subarrayWithRange:NSMakeRange(hist.count - (NSUInteger)days, (NSUInteger)days)];
-}
 
 #pragma mark - 每日 3 个小委托
 
@@ -326,7 +311,7 @@ static NSString * const kQuestDataKey = @"crosspet.quest.data";
     NSArray *specs = @[
         @{@"id": @"feed",  @"title": @"投喂 1 次零食",   @"target": @1, @"rewardXP": @20},
         @{@"id": @"play",  @"title": @"陪我玩 2 次动作", @"target": @2, @"rewardXP": @25},
-        @{@"id": @"focus", @"title": @"完成 1 次专注",   @"target": @1, @"rewardXP": @40},
+        @{@"id": @"pat",   @"title": @"摸摸头 3 次",       @"target": @3, @"rewardXP": @15},
     ];
     NSMutableArray *out = [NSMutableArray array];
     for (NSDictionary *s in specs) {

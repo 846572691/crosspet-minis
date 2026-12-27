@@ -49,9 +49,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 #pragma mark - 全局工具（不按角色）
 - (NSString *)dailyFortune;
-- (NSString *)redrawFortune;
-- (NSString *)magic8BallAnswer;
-@property (nonatomic, copy, readonly, nullable) NSString *last8BallAnswer;
 @property (nonatomic, copy, nullable) NSString *nickname;
 - (NSString *)applyNickname:(NSString *)text;
 

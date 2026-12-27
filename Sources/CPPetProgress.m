@@ -368,19 +368,6 @@
     [_ud setObject:today forKey:@"crosspet.fortune.daykey"];
     return [self applyNickname:f];
 }
-- (NSString *)redrawFortune {
-    NSArray *pool = [self fortunePool];
-    return [self applyNickname:pool[arc4random_uniform((uint32_t)pool.count)]];
-}
-- (NSString *)magic8BallAnswer {
-    NSArray *answers = @[@"当然可以～", @"看样子是是的", @"现在别问，再等等", @"办不到，换一个吧",
-                         @"十有八九会成", @"我的直觉说：不行", @"问得含糊，答得也含糊", @"去试试就知道啦",
-                         @"大概率会顺利", @"别急，时机还没到"];
-    NSString *a = answers[arc4random_uniform((uint32_t)answers.count)];
-    [_ud setObject:a forKey:@"crosspet.8ball.last"];
-    return [self applyNickname:a];
-}
-- (NSString *)last8BallAnswer { return [_ud stringForKey:@"crosspet.8ball.last"]; }
 - (NSString *)nickname {
     NSString *n = [_ud stringForKey:@"crosspet.nickname"];
     return n.length > 0 ? n : @"你";

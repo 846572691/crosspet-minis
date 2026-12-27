@@ -18,7 +18,7 @@ static NSString * const kManualCharKey = @"crosspet.manualChar";
 static NSString * const kInsanePoseKey = @"crosspet.lastPose";
 static NSString * const kLastFedKey = @"crosspet.lastFed";
 static NSString * const kHapticsKey = @"crosspet.haptics";
-static NSString * const kPetVersion = @"1.25.2";
+static NSString * const kPetVersion = @"1.26.0";
 static NSString * const kDockEdgeKey = @"crosspet.dockEdge";     // left / right / top / bottom
 static NSString * const kDockAutoKey = @"crosspet.dockAuto";     // 自动贴附默认开
 static const CGFloat kDockThreshold = 46.0;                      // 拖松手离边缘多少点以内就吸附
@@ -1903,20 +1903,9 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         [self showBubble:summary duration:6.0];
     } else if ([action isEqualToString:@"fortune"]) {
         [self showBubble:[[CPPetProgress shared] dailyFortune] duration:4.0];
-    } else if ([action isEqualToString:@"fortune_redraw"]) {
-        [self showBubble:[[CPPetProgress shared] redrawFortune] duration:4.0];
-    } else if ([action isEqualToString:@"magic8"]) {
-        [self showBubble:[[CPPetProgress shared] magic8BallAnswer] duration:3.6];
-    } else if ([action isEqualToString:@"pomodoro"]) {
-        [self showBubble:@"专注 25 分钟开始啦，别忘了休息～" duration:3.2];
-        __weak typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * 60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            typeof(self) s = weakSelf;
-            if (s != nil) {
-                [[CPPetExtras shared] recordQuestProgress:@"focus" delta:1];
-                [s showBubble:@"时间到！起来动一动，喝口水～" duration:5.0];
-            }
-        });
+
+
+
     } else if ([action isEqualToString:@"nickname"]) {
         [self promptNickname];
     } else if ([action isEqualToString:@"passthrough"]) {
@@ -1926,9 +1915,6 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         [self showBubble:(!on ? @"透明穿透：开（再点切回）" : @"透明穿透：关") duration:2.2];
     } else if ([action isEqualToString:@"ai_say"]) {
         [self aiSaySomething];
-    } else if ([action isEqualToString:@"whoami"]) {
-        NSString *cid = [self charIdForInfo:self.currentModel] ?: @"unknown";
-        [self showBubble:CPPersonaSelfIntro(cid) duration:4.0];
 
     } else if ([action isEqualToString:@"haptics"]) {
         BOOL on = [self hapticsOn];
@@ -2007,8 +1993,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         [self restoreStatePose];
         [self showLevelBadgeTemporarily];
         [self showBubble:[NSString stringWithFormat:@"换上了「%@」～", nm] duration:2.4 force:YES];
-    } else if ([action isEqualToString:@"mood_trend"]) {
-        [self showBubble:[[CPPetExtras shared] moodTrendTextDays:7] duration:5.5];
+
     } else if ([action isEqualToString:@"daily_quests"]) {
         [self showBubble:[[CPPetExtras shared] dailyQuestsSummaryText] duration:5.0];
     } else if ([action isEqualToString:@"game_rps"]) {
@@ -2410,7 +2395,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     if (text.length < 8 || [text isEqualToString:_lastCheckedPrompt]) return;
     _lastCheckedPrompt = [text copy];
     NSString *snapshot = [text copy];
-    NSString *sys = @"你是提示词评审助手。阅读用户输入，只用一句不超过28字的中文指出最值得补充的一点（例如目标、背景、约束或输出格式）。若已经很清晰，只回复：清晰。不要引号，不要 markdown。";
+    NSString *sys = @"你是提示词评审助手。只针对用户输入里的原稿，用一句不超过28字的中文指出最值得补充的一点（目标 / 背景 / 约束 / 输出格式）。不要提出和原稿无关的新话题，不要评价、不要寒暄、不要举例。若已经很清晰，只回复：清晰。不要引号，不要 markdown。";
     __weak typeof(self) weakSelf = self;
     [CPPetAI generateLineForModel:self.currentModel system:sys user:text completion:^(NSString *tip, NSString *err) {
         typeof(self) s = weakSelf;
@@ -2423,6 +2408,48 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         if (clean.length > 60) clean = [[clean substringToIndex:60] stringByAppendingString:@"…"];
         [s showBubble:[NSString stringWithFormat:@"小建议：%@", clean] duration:5.0 force:NO];
     }];
+}
+
+- (NSString *)cp_cleanOptimizerOutput:(NSString *)raw {
+    NSString *t = [(raw ?: @"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    // 去掉 ``` 代码围栏
+    if ([t hasPrefix:@"```"]) {
+        NSRange nl = [t rangeOfString:@"\n"];
+        if (nl.location != NSNotFound) t = [t substringFromIndex:nl.location + 1];
+        t = [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if ([t hasSuffix:@"```"]) {
+            t = [[t substringToIndex:t.length - 3] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        }
+    }
+    // 去掉「以下是优化后的提示词：」这类前言（只看第一行）
+    static NSArray<NSString *> *prefixes = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        prefixes = @[@"以下是优化后的提示词", @"以下是优化后的", @"以下是优化过的提示词", @"以下是改写后的提示词",
+                     @"这是优化后的提示词", @"优化后的提示词", @"优化后的prompt", @"优化后：", @"优化后:",
+                     @"here is the optimized prompt", @"optimized prompt:", @"optimized prompt："];
+    });
+    NSString *firstTrim = t;
+    NSString *rest = @"";
+    NSRange nl = [t rangeOfString:@"\n"];
+    if (nl.location != NSNotFound) {
+        firstTrim = [t substringToIndex:nl.location];
+        rest = [t substringFromIndex:nl.location + 1];
+    }
+    firstTrim = [firstTrim stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSCharacterSet *junk = [NSCharacterSet characterSetWithCharactersInString:@"：:。，, \t"];
+    for (NSString *p in prefixes) {
+        if (firstTrim.length < p.length) continue;
+        NSRange r = [[firstTrim lowercaseString] rangeOfString:[p lowercaseString]];
+        if (r.location != 0) continue;
+        NSString *tail = [[firstTrim substringFromIndex:p.length] stringByTrimmingCharactersInSet:junk];
+        NSString *restTrim = [rest stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (tail.length > 0 && restTrim.length > 0) t = [NSString stringWithFormat:@"%@\n%@", tail, restTrim];
+        else if (tail.length > 0) t = tail;
+        else t = restTrim;
+        break;
+    }
+    return [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
 - (BOOL)handleDoubleTapPromptOptimizer {
@@ -2455,14 +2482,16 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     _savedOriginalPrompt = [current copy];
     NSString *origSnapshot = [current copy];
     [self showBubble:@"正在帮你优化提示词…" duration:4.0 force:YES];
-    NSString *sys = @"你是提示词优化器：把用户草稿改写成一份「完整可执行」的提示词。\n"
+    NSString *sys = @"你是提示词优化器：把用户草稿改写成一份「完整可执行、可直接发送」的提示词。\n"
         @"硬性要求：\n"
         @"1. 只增不删：原稿里的目标、对象、数量、字段名、文件名、格式、约束、示例、先后顺序全部保留，不得删改、不得合并、不得用「等」概括。\n"
         @"2. 原稿里的步骤/清单按原顺序逐条编号保留，禁止把多条并成一条，禁止减少步骤数。\n"
-        @"3. 只做补全和澄清：可以补输出格式、完成标准、边界条件；禁止替用户做新决定；除非原稿明确要求，不要添加「不要输出过程」「直接给结论」「尽量简短」这类会削弱执行的限制。\n"
-        @"4. 缺关键要素（目标/输入/输出格式）时用「【待补充：…】」占位，不要猜。\n"
-        @"5. 长度不设上限，宁长勿漏；不要解释、不要加前缀、不要 markdown 代码块；不得用省略号代替省略内容。\n"
-        @"6. 输出就是完整提示词正文，可直接发送。";
+        @"3. 只补和原稿目标直接相关的信息（输出格式、完成标准、边界条件），最多补 3 处；禁止替用户做新决定；除非原稿明确要求，不要添加「不要输出过程」「直接给结论」「尽量简短」这类会削弱执行的限制。\n"
+        @"4. 严禁添加原稿没有涉及的任何内容：背景介绍、角色设定、客套话、示例答案、虚构的数据/数字/库名/版本号/技术选型、注意事项、风险提示、免责声明、总结。多写的每一个字都必须能对应到原稿的目标。\n"
+        @"5. 缺关键要素（目标/输入/输出格式）时用「【待补充：…】」占位，最多 3 个，不要猜。\n"
+        @"6. 语言、人称、口气跟随原稿（中文→中文，英文→英文）。\n"
+        @"7. 原稿已经是完整任务就保留原样，只补缺；原稿是寒暄/闲聊/没有可执行任务时，原样输出，不要扩写。\n"
+        @"8. 只输出一份最终提示词正文：不要「以下是优化后的提示词」之类的说明，不要 markdown 标题、代码块、引用；不得用省略号代替省略内容。";
     // v1.24: 输出上限按原文长度自适应（最低 1024，最高 4096），截断由 CPPetAI 自动加倍重试
     NSInteger optMaxTokens = (NSInteger)trimmed.length * 2 + 512;
     if (optMaxTokens < 1024) optMaxTokens = 1024;
@@ -2473,7 +2502,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         if (s == nil) return;
         if (ogen != s->_promptOptGen) return;   // 过期回调，丢弃
         s->_promptOptimizing = NO;
-        NSString *clean = [opt stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSString *clean = [s cp_cleanOptimizerOutput:opt];
         if (clean.length == 0) {
             s->_savedOriginalPrompt = nil;
             NSString *why = err.length > 0 ? err : @"模型没有返回内容";
