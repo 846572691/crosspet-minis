@@ -677,21 +677,8 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
                                                       detail:self.sizeText
                                                   disclosure:YES
                                                       action:@"__sub_size" value:nil showLine:YES];
-    NSString *curSkin = [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"crosspet.skin.%@", self.charId ?: @""]];
-    NSString *skinShow = @"原版";
-    if (curSkin.length > 0) {
-        for (NSDictionary *sk in [CPCharacterCatalog skinsForCharacter:self.charId]) {
-            if ([sk[@"id"] isEqualToString:curSkin]) { skinShow = sk[@"name"] ?: curSkin; break; }
-        }
-    }
-    CPPetGroupRow *r2b = [[CPPetGroupRow alloc] initWithTitle:@"换装"
-                                                       symbol:@"tshirt.fill"
-                                                        color:UIColor.systemPinkColor
-                                                       detail:skinShow
-                                                   disclosure:YES
-                                                       action:@"__sub_skin" value:nil showLine:NO];
-    [scroll addSubview:[self groupedCardWithFrame:CGRectMake(pad, y, innerW, 132) rows:@[r1, r2, r2b]]];
-    y += 132 + 10;
+    [scroll addSubview:[self groupedCardWithFrame:CGRectMake(pad, y, innerW, 88) rows:@[r1, r2]]];
+    y += 88 + 10;
 
     CPPetGroupRow *sSet = [[CPPetGroupRow alloc] initWithTitle:@"设置"
                                                        symbol:@"gearshape.fill"
@@ -998,10 +985,10 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
 
     if ([act isEqualToString:@"__sub_feed"]) {
         [self showSubSheetTitle:@"喂点吃的" rows:@[
-            [[CPPetGroupRow alloc] initWithTitle:@"干饭" symbol:@"fork.knife" color:UIColor.systemOrangeColor detail:nil disclosure:NO action:@"activity" value:@"eat" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"喝奶茶" symbol:@"cup.and.saucer.fill" color:UIColor.systemBrownColor detail:nil disclosure:NO action:@"activity" value:@"drink" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"吃点心" symbol:@"takeoutbag.and.cup.and.straw" color:UIColor.systemPinkColor detail:nil disclosure:NO action:@"activity" value:@"snack" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"喝水" symbol:@"drop.fill" color:UIColor.systemCyanColor detail:nil disclosure:NO action:@"activity" value:@"water" showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"干饭" symbol:@"fork.knife" color:UIColor.systemOrangeColor detail:@"饱食 +24 · 经验 +10" disclosure:NO action:@"activity" value:@"eat" showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"喝奶茶" symbol:@"cup.and.saucer.fill" color:UIColor.systemBrownColor detail:@"饱食 +24 · 心情 +6" disclosure:NO action:@"activity" value:@"drink" showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"吃点心" symbol:@"takeoutbag.and.cup.and.straw" color:UIColor.systemPinkColor detail:@"饱食 +24 · 心情 +6" disclosure:NO action:@"activity" value:@"snack" showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"喝水" symbol:@"drop.fill" color:UIColor.systemCyanColor detail:@"饱食 +24 · 精力 +25" disclosure:NO action:@"activity" value:@"water" showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"随便来点" symbol:@"sparkles" color:self.accent detail:nil disclosure:NO action:@"activity" value:@"random_food" showLine:NO],
         ]];
         return;
@@ -1028,8 +1015,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
             [[CPPetGroupRow alloc] initWithTitle:@"小游戏" symbol:@"dice.fill" color:UIColor.systemOrangeColor detail:@"猜拳 · 骰子 · 硬币" disclosure:YES action:@"__sub_game" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"每日幸运签" symbol:@"calendar.badge.clock" color:UIColor.systemYellowColor detail:nil disclosure:NO action:@"fortune" value:nil showLine:NO],
             @"工具",
-            [[CPPetGroupRow alloc] initWithTitle:@"设置昵称" symbol:@"person.crop.circle" color:self.accent detail:nil disclosure:NO action:@"nickname" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"透明穿透（点我切）" symbol:@"hand.raised.fingers.spread" color:self.accent detail:nil disclosure:NO action:@"passthrough" value:nil showLine:NO],
+            [[CPPetGroupRow alloc] initWithTitle:@"设置昵称" symbol:@"person.crop.circle" color:self.accent detail:nil disclosure:NO action:@"nickname" value:nil showLine:NO],
         ]];
         return;
     }
@@ -1039,12 +1025,14 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
         id dv = [ud objectForKey:@"crosspet.dockAuto"]; BOOL dockAutoOn = (dv == nil) ? YES : [dv boolValue];
         id av2 = [ud objectForKey:@"crosspet.promptAutoTip"]; BOOL autoTipOn = (av2 == nil) ? YES : [av2 boolValue];
         id cv = [ud objectForKey:@"crosspet.chatterLevel"]; NSInteger chLv = (cv != nil) ? [cv integerValue] : 1;
+        id pv = [ud objectForKey:@"crosspet.passthrough"]; BOOL passOn = (pv != nil) ? [pv boolValue] : NO;
         NSArray *chNames = @[@"安静", @"适中", @"话痨"];
         [self showSubSheetTitle:@"设置" rows:@[
             [[CPPetGroupRow alloc] initWithTitle:@"震动反馈" symbol:(hapticsOn ? @"waveform" : @"speaker.slash") color:UIColor.systemGrayColor detail:(hapticsOn ? @"开" : @"关") disclosure:NO action:@"haptics" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"自动贴边" symbol:@"pin.fill" color:UIColor.systemGrayColor detail:(dockAutoOn ? @"开" : @"关") disclosure:NO action:@"dockauto" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"实时提示词建议" symbol:@"wand.and.stars" color:self.accent detail:(autoTipOn ? @"开" : @"关") disclosure:NO action:@"prompt_autotip" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"话痨程度" symbol:@"bubble.left.and.bubble.right" color:UIColor.systemTealColor detail:chNames[MAX(0, MIN(2, chLv))] disclosure:NO action:@"chatter_level" value:nil showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"半透明模式" symbol:(passOn ? @"circle.lefthalf.filled" : @"circle") color:self.accent detail:(passOn ? @"开" : @"关") disclosure:NO action:@"passthrough" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"回到默认位置" symbol:@"location.fill" color:UIColor.systemBlueColor detail:nil disclosure:NO action:@"resetpos" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"隐藏 30 分钟" symbol:@"eye.slash.fill" color:UIColor.systemRedColor detail:nil disclosure:NO action:@"hide30" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"关于 / 诊断" symbol:@"info.circle.fill" color:UIColor.systemGrayColor detail:nil disclosure:NO action:@"diag" value:nil showLine:NO],

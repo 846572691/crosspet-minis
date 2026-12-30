@@ -34,9 +34,31 @@ static BOOL CPContains(NSString *haystack, NSString *needle) {
 @implementation CPPetModelInfo
 
 - (NSString *)shortLabel {
-    if (self.displayName.length > 0) return self.displayName;
-    if (self.modelId.length > 0) return self.modelId;
-    return @"未知模型";
+    NSString *raw = self.displayName.length > 0 ? self.displayName : self.modelId;
+    if (raw.length == 0) return @"未知模型";
+    NSString *s = raw;
+    // 1) 取最后一段（去掉 provider/ 前缀）
+    NSRange slash = [s rangeOfString:@"/" options:NSBackwardsSearch];
+    if (slash.location != NSNotFound && slash.location + 1 < s.length) s = [s substringFromIndex:slash.location + 1];
+    // 2) 去掉括号里的备注：(Preview) (2024-08-06) 等
+    NSRegularExpression *br = [NSRegularExpression regularExpressionWithPattern:@"[\\(（\\[【][^\\)）\\]】]*[\\)）\\]】]" options:0 error:nil];
+    s = [br stringByReplacingMatchesInString:s options:0 range:NSMakeRange(0, s.length) withTemplate:@""];
+    // 3) 按分隔符拆词，丢掉版本号 / 日期 / 状态词，只保留模型名本身
+    NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@" -_·|:,"];
+    NSArray *tokens = [s componentsSeparatedByCharactersInSet:seps];
+    NSSet *noise = [NSSet setWithArray:@[@"preview", @"latest", @"exp", @"experimental", @"beta", @"alpha",
+                                         @"thinking", @"instruct", @"reasoning", @"online", @"free",
+                                         @"dev", @"stable", @"turbo"]];
+    NSRegularExpression *ver = [NSRegularExpression regularExpressionWithPattern:@"^[vV]?[0-9]+(\\.[0-9]+)*([a-zA-Z]{1,2})?$" options:0 error:nil];
+    NSMutableArray *kept = [NSMutableArray array];
+    for (NSString *tk in tokens) {
+        if (tk.length == 0) continue;
+        if ([ver firstMatchInString:tk options:0 range:NSMakeRange(0, tk.length)] != nil) continue;
+        if ([noise containsObject:tk.lowercaseString]) continue;
+        [kept addObject:tk];
+    }
+    if (kept.count == 0) return raw;
+    return [kept componentsJoinedByString:@" "];
 }
 
 - (BOOL)isSameSelectionAs:(CPPetModelInfo *)other {

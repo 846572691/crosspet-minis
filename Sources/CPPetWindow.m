@@ -18,7 +18,7 @@ static NSString * const kManualCharKey = @"crosspet.manualChar";
 static NSString * const kInsanePoseKey = @"crosspet.lastPose";
 static NSString * const kLastFedKey = @"crosspet.lastFed";
 static NSString * const kHapticsKey = @"crosspet.haptics";
-static NSString * const kPetVersion = @"1.27.0";
+static NSString * const kPetVersion = @"1.28.0";
 static NSString * const kDockEdgeKey = @"crosspet.dockEdge";     // left / right / top / bottom
 static NSString * const kDockAutoKey = @"crosspet.dockAuto";     // 自动贴附默认开
 static const CGFloat kDockThreshold = 46.0;                      // 拖松手离边缘多少点以内就吸附
@@ -398,9 +398,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 
     [self applyScale];
     [self loadPosition];
-    if ([[[NSUserDefaults standardUserDefaults] objectForKey:@"crosspet.passthrough"] boolValue]) {
-        _imageView.alpha = 0.45;
-    }
+    [self applyPassthroughState];
     [self addBreathing];
     _window.hidden = NO;   // never makeKeyAndVisible: Minis keeps the keyboard/focus
 }
@@ -1134,12 +1132,39 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     return (CFAbsoluteTimeGetCurrent() - last) > 3 * 3600;   // 3 小时没喂 → 会喊饿
 }
 
+- (void)applyPassthroughState {
+    BOOL on = [[NSUserDefaults standardUserDefaults] boolForKey:@"crosspet.passthrough"];
+    _petView.alpha = on ? 0.5 : 1.0;
+}
+
+- (NSString *)cp_foodLineForName:(NSString *)name {
+    NSDictionary *pool = @{
+        @"eat":   @[@"干饭啦！吧唧吧唧～", @"好吃！还要一口～", @"嗷呜一大口！"],
+        @"drink": @[@"奶茶续命～🧋", @"咕嘟咕嘟，甜的～"],
+        @"snack": @[@"点心最好吃了～", @"啊呜～谢谢投喂！"],
+        @"water": @[@"咕嘟咕嘟喝水水～", @"补水完成，状态满满！"],
+    };
+    NSArray *lines = pool[name] ?: @[@"谢谢投喂～"];
+    return lines[arc4random_uniform((uint32_t)lines.count)];
+}
+
 - (void)feedPet {
-    [[NSUserDefaults standardUserDefaults] setDouble:CFAbsoluteTimeGetCurrent() forKey:kLastFedKey];
+    [self feedPetWithName:@"eat"];
+}
+
+- (void)feedPetWithName:(NSString *)name {
+    if (name.length == 0) name = @"eat";
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setDouble:CFAbsoluteTimeGetCurrent() forKey:kLastFedKey];
     NSString *fid = [self charIdForInfo:self.currentModel];
     [[CPPetProgress shared] recordMealForCharacter:fid];
     [[CPPetExtras shared] applyFeedForCharacter:fid];
-    [self runActivityNamed:@"eat"];
+    if ([name isEqualToString:@"water"]) {
+        [[CPPetProgress shared] recordWaterForCharacter:fid];
+        [[CPPetExtras shared] applyRestForCharacter:fid];
+    }
+    [self showBubble:[self cp_foodLineForName:name] duration:2.0 force:YES];
+    [self runActivityNamed:name];
 }
 
 - (void)runActivityNamed:(NSString *)name {
@@ -1911,10 +1936,11 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     } else if ([action isEqualToString:@"nickname"]) {
         [self promptNickname];
     } else if ([action isEqualToString:@"passthrough"]) {
-        BOOL on = [[[NSUserDefaults standardUserDefaults] objectForKey:@"crosspet.passthrough"] boolValue];
-        [[NSUserDefaults standardUserDefaults] setBool:!on forKey:@"crosspet.passthrough"];
-        _imageView.alpha = (!on ? 0.45 : 1.0);
-        [self showBubble:(!on ? @"透明穿透：开（再点切回）" : @"透明穿透：关") duration:2.2];
+        NSUserDefaults *udp = [NSUserDefaults standardUserDefaults];
+        BOOL on = ![udp boolForKey:@"crosspet.passthrough"];
+        [udp setBool:on forKey:@"crosspet.passthrough"];
+        [self applyPassthroughState];
+        [self showBubble:(on ? @"半透明模式：开（设置里可切回）" : @"半透明模式：关") duration:2.2];
     } else if ([action isEqualToString:@"ai_say"]) {
         [self aiSaySomething];
 
@@ -1934,12 +1960,11 @@ typedef NS_ENUM(NSInteger, CPPetState) {
             name = pool[arc4random_uniform((uint32_t)pool.count)];
         }
         if ([name isEqualToString:@"eat"] || [name isEqualToString:@"snack"] || [name isEqualToString:@"drink"] || [name isEqualToString:@"water"]) {
-            [[NSUserDefaults standardUserDefaults] setDouble:CFAbsoluteTimeGetCurrent() forKey:kLastFedKey];
-            NSString *cid = [self charIdForInfo:self.currentModel];
-            [[CPPetProgress shared] recordMealForCharacter:cid];
-            if ([name isEqualToString:@"water"]) [[CPPetProgress shared] recordWaterForCharacter:cid];
+            [self feedPetWithName:name];
+        } else {
+            [[CPPetExtras shared] applyPlayForCharacter:[self charIdForInfo:self.currentModel]];
+            [self runActivityNamed:name];
         }
-        [self runActivityNamed:name];
     } else if ([action isEqualToString:@"feed"]) {
         [self feedPet];
     } else if ([action isEqualToString:@"play"]) {
