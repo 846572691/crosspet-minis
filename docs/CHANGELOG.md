@@ -1,3 +1,10 @@
+## v1.26.1（提示词优化结果不再堆【待补充】清单）
+
+- 截图反馈：原稿「帮我改一下这个文件里的bug。」被优化成原文 + 3 条【待补充：…】清单。
+- prompt：第 3 条改为「补成具体可执行的 1–3 句（先定位原因再动手 / 给出修改后的完整文件 / 说明改了哪里）」；第 5 条「禁止输出【待补充】清单，最多 1 个且只在原稿完全没说做什么时」；第 7 条「长度贴着原稿，一句话原稿 → 1–3 句，≤2–3 倍」。
+- 代码：`cp_cleanOptimizerOutput:` 最多保留 1 行【待补充】；新增 `cp_stripPlaceholderLines:`；删掉占位后若与原文相同则不写回，气泡提示「这句已经够清晰啦，先不动～」。
+- dylib 16,404,352（md5 284aff4755d68717e9ccdba3b6de03a3）；deb 15,825,460 / 15,825,420；verify 754/754。
+
 ## v1.26.0（精简菜单 + 提示词优化防「加无关内容」）
 
 - 删掉 5 个用处不大的入口：25 分钟专注（pomodoro）、魔法 8 球（magic8）、心情趋势（mood_trend）、再抽一签（fortune_redraw）、我是谁（whoami）；连带删 `CPPetProgress.redrawFortune / magic8BallAnswer / last8BallAnswer`、`CPPetExtras.moodTrendTextDays / recentMoodHistoryDays`。

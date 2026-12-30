@@ -18,7 +18,7 @@ static NSString * const kManualCharKey = @"crosspet.manualChar";
 static NSString * const kInsanePoseKey = @"crosspet.lastPose";
 static NSString * const kLastFedKey = @"crosspet.lastFed";
 static NSString * const kHapticsKey = @"crosspet.haptics";
-static NSString * const kPetVersion = @"1.26.0";
+static NSString * const kPetVersion = @"1.26.1";
 static NSString * const kDockEdgeKey = @"crosspet.dockEdge";     // left / right / top / bottom
 static NSString * const kDockAutoKey = @"crosspet.dockAuto";     // 自动贴附默认开
 static const CGFloat kDockThreshold = 46.0;                      // 拖松手离边缘多少点以内就吸附
@@ -2449,7 +2449,26 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         else t = restTrim;
         break;
     }
-    return [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    // v1.26.1: 【待补充】最多保留 1 行，多余丢掉（防「优化完变成待补充清单」）
+    NSMutableArray<NSString *> *keptLines = [NSMutableArray array];
+    NSInteger phCount = 0;
+    for (NSString *ln in [t componentsSeparatedByString:@"\n"]) {
+        if ([ln rangeOfString:@"【待补充"].location != NSNotFound) {
+            phCount += 1;
+            if (phCount > 1) continue;
+        }
+        [keptLines addObject:ln];
+    }
+    return [[keptLines componentsJoinedByString:@"\n"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+- (NSString *)cp_stripPlaceholderLines:(NSString *)text {
+    NSMutableArray<NSString *> *kept = [NSMutableArray array];
+    for (NSString *ln in [text componentsSeparatedByString:@"\n"]) {
+        if ([ln rangeOfString:@"【待补充"].location != NSNotFound) continue;
+        [kept addObject:ln];
+    }
+    return [[kept componentsJoinedByString:@"\n"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
 - (BOOL)handleDoubleTapPromptOptimizer {
@@ -2482,16 +2501,17 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     _savedOriginalPrompt = [current copy];
     NSString *origSnapshot = [current copy];
     [self showBubble:@"正在帮你优化提示词…" duration:4.0 force:YES];
-    NSString *sys = @"你是提示词优化器：把用户草稿改写成一份「完整可执行、可直接发送」的提示词。\n"
-        @"硬性要求：\n"
+    NSString *sys = @"你是提示词优化器：把用户草稿改写成一份更清晰、可直接发送的提示词。\n"
+        @"规则：\n"
         @"1. 只增不删：原稿里的目标、对象、数量、字段名、文件名、格式、约束、示例、先后顺序全部保留，不得删改、不得合并、不得用「等」概括。\n"
-        @"2. 原稿里的步骤/清单按原顺序逐条编号保留，禁止把多条并成一条，禁止减少步骤数。\n"
-        @"3. 只补和原稿目标直接相关的信息（输出格式、完成标准、边界条件），最多补 3 处；禁止替用户做新决定；除非原稿明确要求，不要添加「不要输出过程」「直接给结论」「尽量简短」这类会削弱执行的限制。\n"
-        @"4. 严禁添加原稿没有涉及的任何内容：背景介绍、角色设定、客套话、示例答案、虚构的数据/数字/库名/版本号/技术选型、注意事项、风险提示、免责声明、总结。多写的每一个字都必须能对应到原稿的目标。\n"
-        @"5. 缺关键要素（目标/输入/输出格式）时用「【待补充：…】」占位，最多 3 个，不要猜。\n"
+        @"2. 原稿里的步骤/清单按原顺序逐条编号保留，禁止合并、禁止减少步骤数。\n"
+        @"3. 优化做法：把原稿没明说、但正常执行时本就该交代的东西，补成具体的一句话（例如：先定位原因再动手、给出修改后的完整文件、说明改了哪里），最多补 2–3 句，必须和原稿目标直接相关、具体可执行。\n"
+        @"4. 严禁添加原稿没有涉及的内容：背景介绍、角色设定、客套话、示例答案、虚构数据/数字/库名/版本号/技术选型、注意事项、风险提示、免责声明、总结。\n"
+        @"5. 禁止输出【待补充】清单：原稿虽然短但意思明确时，直接写成一句通顺的增强版就行；只有原稿完全没说做什么（例如只写了「帮我弄一下」）才写 1 个「【待补充：…】」，最多 1 个。\n"
         @"6. 语言、人称、口气跟随原稿（中文→中文，英文→英文）。\n"
-        @"7. 原稿已经是完整任务就保留原样，只补缺；原稿是寒暄/闲聊/没有可执行任务时，原样输出，不要扩写。\n"
-        @"8. 只输出一份最终提示词正文：不要「以下是优化后的提示词」之类的说明，不要 markdown 标题、代码块、引用；不得用省略号代替省略内容。";
+        @"7. 长度贴着原稿走：原稿一句话，输出 1–3 句；通常不超过原稿的 2–3 倍，不要写成模板或长文。\n"
+        @"8. 原稿是寒暄/闲聊/没有可执行任务时，原样输出，不要扩写。\n"
+        @"9. 只输出最终提示词正文：不要「以下是优化后的提示词」之类的说明，不要 markdown 标题、代码块、引用；不得用省略号代替内容。";
     // v1.24: 输出上限按原文长度自适应（最低 1024，最高 4096），截断由 CPPetAI 自动加倍重试
     NSInteger optMaxTokens = (NSInteger)trimmed.length * 2 + 512;
     if (optMaxTokens < 1024) optMaxTokens = 1024;
@@ -2513,6 +2533,14 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         if (![[s cp_readTextFromInput:input] isEqualToString:origSnapshot]) {
             s->_savedOriginalPrompt = nil;
             [s showBubble:@"你刚改了内容，先保留你的版本" duration:3.0 force:YES];
+            return;
+        }
+        // v1.26.1: 去掉【待补充】占位后和原稿一模一样 → 等于没优化，别写回
+        NSString *origTrim = [origSnapshot stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if ([[s cp_stripPlaceholderLines:clean] isEqualToString:origTrim]) {
+            s->_savedOriginalPrompt = nil;
+            s->_promptOptimizing = NO;
+            [s showBubble:@"这句已经够清晰啦，先不动～" duration:3.4 force:YES];
             return;
         }
         s->_lastOptimizedPrompt = [clean copy];
