@@ -3,12 +3,15 @@
 // working (AI running → work poses) / sleeping; quadruple-tap cycles the size.
 #import "CPPet.h"
 #import "CPRules.h"
+#import "CPCompanionRules.h"
 #import "CPPetMenu.h"
 #import "CPPetBubble.h"
 #import "CPPetProgress.h"
 #import "CPPetAI.h"
 #import "CPPetPersona.h"
 #import "CPPetExtras.h"
+#import "CPQuota.h"
+#import "CPArchive.h"
 #import <CoreMotion/CoreMotion.h>
 
 static NSString * const kPosXKey = @"crosspet.pos.x";
@@ -19,7 +22,7 @@ static NSString * const kManualCharKey = @"crosspet.manualChar";
 static NSString * const kInsanePoseKey = @"crosspet.lastPose";
 static NSString * const kLastFedKey = @"crosspet.lastFed";
 static NSString * const kHapticsKey = @"crosspet.haptics";
-static NSString * const kPetVersion = @"1.30.0";
+static NSString * const kPetVersion = @"1.31.0";
 static NSString * const kDockEdgeKey = @"crosspet.dockEdge";     // left / right / top / bottom
 static NSString * const kDockAutoKey = @"crosspet.dockAuto";     // 自动贴附默认开
 static const CGFloat kDockThreshold = 46.0;                      // 拖松手离边缘多少点以内就吸附
@@ -85,7 +88,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     NSTimeInterval _nextFidget;
     NSTimeInterval _nextIdleBubble;
     NSTimeInterval _nextPoseRotate;
-    NSInteger _workPoseIndex;
+
     NSInteger _peekPoseIndex;
     BOOL _keyboardVisible;
     NSInteger _tapCount;
@@ -158,6 +161,16 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     NSString *_lastOptimizedPrompt;
     BOOL _promptOptimizing;
     NSInteger _promptOptGen;
+    NSDate *_focusEnd;
+    NSMutableArray<NSString *> *_quotaAlerts;
+    NSString *_phasePose;
+    NSMutableArray *_pendingAchievements;
+    BOOL _avoiding, _readingPeek, _manualPlacement, _draggingPet;
+    CGRect _keyboardRect;
+    CGPoint _restOrigin;
+    CFTimeInterval _readUntil,_nextReadCheck,_avoidPause;
+    NSUInteger _sessionGeneration;
+    __weak UIView *_undoInput;
     NSString *_lastUserMsgId;
     BOOL _toneCheckPending;
     NSTimeInterval _lastTypeBounce;
@@ -200,7 +213,14 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         [nc addObserver:self selector:@selector(interactionXP:) name:@"CPInteractionXP" object:nil];
         [nc addObserver:self selector:@selector(onModelChanged:) name:CPModelDidChangeNotification object:nil];
         [nc addObserver:self selector:@selector(onBusy:) name:CPModelBusyNotification object:nil];
-        [nc addObserver:self selector:@selector(onLoopEnded:) name:CPModelLoopEndedNotification object:nil];
+        [nc addObserver:self selector:@selector(onLoopEnded:) name:@"CPSettledTurn" object:nil];
+        [nc addObserver:self selector:@selector(quotaWarning:) name:@"CPQuotaWarning" object:nil];
+        [nc addObserver:self selector:@selector(workPhase:) name:@"CPWorkPhase" object:nil];
+        [nc addObserver:self selector:@selector(onUserPrompt:) name:@"CPUserPrompt" object:nil];
+        [nc addObserver:self selector:@selector(onKeyboardShow:) name:UIKeyboardWillChangeFrameNotification object:nil];
+        id savedEnd=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"crosspet.focus.active"][@"end"];
+        if ([savedEnd isKindOfClass:NSDate.class]) _focusEnd=savedEnd;
+        CPQuotaStart();
         [nc addObserver:self selector:@selector(onSceneActivated:) name:UISceneDidActivateNotification object:nil];
         [nc addObserver:self selector:@selector(onKeyboardShow:) name:UIKeyboardWillShowNotification object:nil];
         [nc addObserver:self selector:@selector(onKeyboardHide:) name:UIKeyboardWillHideNotification object:nil];
@@ -256,13 +276,14 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         typeof(self) s = weakSelf;
-        if (s == nil) return;
-        [s showBubble:[NSString stringWithFormat:@"已更新 v%@：双指在我身上横划，来接球～", kPetVersion] duration:4.5];
+        if (s == nil || s->_focusEnd) return;
+        [s showBubble:[NSString stringWithFormat:@"已更新 v%@：专注在养成里，金币可以换零食啦。", kPetVersion] duration:4.5];
         [s showLevelBadgeTemporarily];
     });
 }
 
 - (void)bringUp {
+    if ([NSUserDefaults.standardUserDefaults doubleForKey:kHiddenUntilKey]>NSDate.date.timeIntervalSince1970) return;
     if (_window == nil) return;
     UIWindowScene *scene = [self activeScene];
     if (scene != nil && _window.windowScene != scene) _window.windowScene = scene;
@@ -409,7 +430,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     [self loadPosition];
     [self applyPassthroughState];
     [self addBreathing];
-    _window.hidden = NO;   // never makeKeyAndVisible: Minis keeps the keyboard/focus
+    _window.hidden = [NSUserDefaults.standardUserDefaults doubleForKey:kHiddenUntilKey]>NSDate.date.timeIntervalSince1970;   // never makeKeyAndVisible: Minis keeps the keyboard/focus
 }
 
 - (UIImage *)cp_softShadowImageOfSize:(CGSize)sz {
@@ -671,12 +692,14 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 }
 
 - (void)savePosition {
+    if (_avoiding) return;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud setDouble:CGRectGetMinX(_petView.frame) forKey:kPosXKey];
     [ud setDouble:CGRectGetMinY(_petView.frame) forKey:kPosYKey];
 }
 
 - (void)resetPosition {
+    [self restoreAvoidance:NO];
     [_dockTimer invalidate];
     _dockTimer = nil;
     _dockEdge = nil;
@@ -718,6 +741,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         typeof(self) s = weakSelf;
         if (s == nil) return;
         s->_tempPose = nil;
+        if (info && info!=s.currentModel) return;
         // v1.25: 切角色时载入该角色的换装皮肤
         NSString *cidNow = [s charIdForInfo:info];
         NSString *skv = [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"crosspet.skin.%@", cidNow ?: @""]];
@@ -729,7 +753,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
             [s showLevelBadgeTemporarily];   // 只在切换桌宠时露 3 秒
         }
         s->_badgeShownOnce = YES;
-        if (announce && s->_state != CPPetStateWorking && s->_state != CPPetStateSleeping) {
+        if (!s->_focusEnd && announce && s->_state != CPPetStateWorking && s->_state != CPPetStateSleeping) {
             NSString *line = [s lineForPose:@"happy" extraKey:@"switch"];
             if (line.length == 0) line = @"换衣服啦～";
             [s setTempPose:@"happy" duration:1.6 bubble:line];
@@ -741,9 +765,14 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     [self cancelCatch];
     CPPetModelInfo *info = [n.object isKindOfClass:[CPPetModelInfo class]] ? n.object : nil;
     if (info == nil) return;
+    if (_menuPresented && CPPetMenu.shared.isVisible) [CPPetMenu.shared dismissAnimated:YES];
     CPPetModelInfo *prev = self.currentModel;
+    [self clearPromptContext]; _activeInput=nil; _manualPlacement=NO;
+    [_tapTimer invalidate]; _tapCount=0; _tapCombo=0;
+    _sessionGeneration++; _phasePose=nil; _busyUntil=0;
+    if (![[self charIdForInfo:prev] isEqual:[self charIdForInfo:info]]) [self resetModes];
     self.currentModel = info;
-    BOOL charChanged = (prev == nil) || ![(prev.characterId ?: @"") isEqualToString:(info.characterId ?: @"")];
+    BOOL charChanged = !_manualChar.length && ((prev == nil) || ![(prev.characterId ?: @"") isEqualToString:(info.characterId ?: @"")]);
     NSString *oldCid = prev.characterId ?: @"";
     NSString *newCid = info.characterId ?: @"";
     BOOL doHandover = charChanged && oldCid.length > 0 && newCid.length > 0 && ![oldCid isEqualToString:newCid];
@@ -757,7 +786,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
             __weak typeof(self) ws = self;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 typeof(self) s2 = ws;
-                if (s2 != nil) [s2 showBubble:line duration:4.0 force:YES];
+                if (s2 != nil && info==s2.currentModel && !s2->_focusEnd) [s2 showBubble:line duration:4.0 force:YES];
             });
         }
     });
@@ -855,15 +884,10 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 }
 
 - (void)restoreStatePose {
-    static NSArray<NSString *> *workPool = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        workPool = @[@"thinking", @"reading", @"writing", @"running", @"searching", @"delegating"];
-    });
+
     switch (_state) {
         case CPPetStateWorking: {
-            NSUInteger i = (NSUInteger)MAX(0, _workPoseIndex) % workPool.count;
-            [self setPose:workPool[i]];
+            [self setPose:_phasePose ?: @"thinking"];
             break;
         }
         case CPPetStateListening:
@@ -910,7 +934,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     CGFloat x = pc.x - sz.width / 2;
     x = MAX(8, MIN(x, sc.size.width - sz.width - 8));
     CGFloat y = topY - sz.height + 4;
-    if (y < 30) y = topY + ps.height + sz.height - 4;   // too close to the top edge → put it below the pet
+    if (y < 30) y = MIN(sc.size.height-sz.height-8,topY + ps.height - 4);   // too close to the top edge → put it below the pet
     _bubble.tailOffset = pc.x - (x + sz.width / 2);
     _bubble.frame = CGRectMake(x, y, sz.width, sz.height);
     _bubble.hidden = NO;
@@ -933,167 +957,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     }];
 }
 
-#pragma mark - Gestures
-
-- (void)onPetTap:(UITapGestureRecognizer *)g {
-    [self cancelCatch];
-    _lastInteraction = CFAbsoluteTimeGetCurrent();
-    if (_dockPeeked) { [self peekOut]; return; }      // 贴着边探头时：点一下探出来
-    if (_state == CPPetStateSleeping) { _sleepMode = NO; [self wakeUp]; return; }
-    // v1.14: 分部位点击——头 / 身体 / 脚三个区域反应不同（LingChat TouchAreas 思路）
-    CGPoint loc = [g locationInView:_petView];
-    CGFloat relY = loc.y / MAX(1.0, _petView.bounds.size.height);
-    _tapRegion = (relY < 0.50) ? 0 : ((relY > 0.80) ? 2 : 1);
-    // v1.20: 1 秒内连戳 >= 5 次 → 晕乎乎彩蛋
-    NSTimeInterval cnow = CACurrentMediaTime();
-    _tapCombo = (cnow - _lastComboTs < 0.85) ? (_tapCombo + 1) : 1;
-    _lastComboTs = cnow;
-    if (_tapCombo >= 5) {
-        _tapCombo = 0;
-        [self triggerDizzyEgg];
-        return;
-    }
-    _tapCount += 1;
-    [_tapTimer invalidate];
-    _tapTimer = nil;
-    if (_tapCount >= 4) {           // single-finger quadruple tap → cycle size
-        _tapCount = 0;
-        _tapCombo = 0;
-        [self cycleScale];
-        return;
-    }
-    __weak typeof(self) weakSelf = self;
-    _tapTimer = [NSTimer scheduledTimerWithTimeInterval:0.42 repeats:NO block:^(NSTimer *t) {
-        typeof(self) s = weakSelf;
-        if (s == nil) return;
-        NSInteger n = s->_tapCount;
-        s->_tapCount = 0;
-        if (n == 1) {
-            if (s->_tapRegion == 0) [s doPat];
-            else if (s->_tapRegion == 2) [s doFootPoke];
-            else [s doBodyPoke];
-        } else if (n == 2) {
-            if ([s handleDoubleTapPromptOptimizer]) return;
-            [s setTempPose:@"surprised" duration:0.9 bubble:nil];
-        }
-    }];
-}
-
-- (void)onPetLongPress:(UILongPressGestureRecognizer *)g {
-    if (g.state != UIGestureRecognizerStateBegan) return;
-    _lastInteraction = CFAbsoluteTimeGetCurrent();
-    [self showMenu];
-}
-
-- (void)onPetPan:(UIPanGestureRecognizer *)g {
-    // Absolute (anchor based) tracking + 0.65 damping: no translation accumulation,
-    // and the pet trails the finger like a small weight instead of zooming across the screen.
-    UIView *host = _petView.superview;
-    if (host == nil) return;
-    CGPoint p = [g locationInView:host];
-    if (g.state == UIGestureRecognizerStateBegan) {
-        [self cancelCatch];
-        [self cancelRoamIfNeeded];
-        if ([self isDocked]) {
-            [self clearDockRestoringVisible];
-            if (_dockTimer != nil) { [_dockTimer invalidate]; _dockTimer = nil; }
-        }
-        _dragAnchor = p;
-        _dragOrigin = _petView.frame.origin;
-        [self pauseBreathing];   // avoid fighting the tilt / squash transforms
-        if (!_menuPresented && arc4random_uniform(100) < 35) {   // Mate-Engine style drag reaction line
-            NSString *l = [CPCharacterCatalog randomExtraLineForKey:@"drag"];
-            if (l.length > 0) [self showBubble:l duration:1.6];
-        }
-    }
-    if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) {
-        const CGFloat kDamp = 0.65;
-        CGRect b = [self screenBounds];
-        CGRect f = _petView.frame;
-        f.origin.x = _dragOrigin.x + (p.x - _dragAnchor.x) * kDamp;
-        f.origin.y = _dragOrigin.y + (p.y - _dragAnchor.y) * kDamp;
-        f.origin.x = MAX(0, MIN(f.origin.x, b.size.width - f.size.width));
-        f.origin.y = MAX(0, MIN(f.origin.y, b.size.height - f.size.height));
-        _petView.frame = f;
-        CGPoint pv = [g velocityInView:host];
-        CGFloat tilt = MAX(-0.22, MIN(0.22, pv.x / 1800.0));
-        _animContainer.transform = CGAffineTransformMakeRotation(tilt * (_facingX < 0 ? -1.0 : 1.0));
-        [self followBubbleToPet];
-    }
-    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
-        CGPoint v = [g velocityInView:host];
-        [self savePosition];
-        if (g.state == UIGestureRecognizerStateEnded && hypot(v.x, v.y) > 380) {
-            [self glideWithVelocity:v];   // throw → short glide + squash on landing
-        } else {
-            [self settleDragTransform];
-            [self evaluateDockAfterDrag];
-        }
-    }
-    _lastInteraction = CFAbsoluteTimeGetCurrent();
-}
-
-- (void)followBubbleToPet {
-    if (_bubble.superview == nil || _bubble.alpha <= 0.05) return;
-    CGPoint c = _petView.center;
-    _bubble.center = CGPointMake(c.x, c.y - _petView.bounds.size.height / 2 - _bubble.bounds.size.height / 2 - 2);
-}
-
-- (void)glideWithVelocity:(CGPoint)v {
-    CGRect b = [self screenBounds];
-    CGRect f = _petView.frame;
-    CGPoint target = CGPointMake(f.origin.x + v.x * 0.085, f.origin.y + v.y * 0.085);
-    target.x = MAX(0, MIN(target.x, b.size.width - f.size.width));
-    target.y = MAX(0, MIN(target.y, b.size.height - f.size.height));
-    __weak typeof(self) weakSelf = self;
-    [UIView animateWithDuration:0.28 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        typeof(self) s = weakSelf;
-        if (s == nil) return;
-        CGRect nf = s->_petView.frame;
-        nf.origin = target;
-        s->_petView.frame = nf;
-        s->_animContainer.transform = CGAffineTransformIdentity;
-    } completion:^(BOOL finished) {
-        typeof(self) s = weakSelf;
-        if (s == nil) return;
-        [s savePosition];
-        [s playLandSquash];
-        [s evaluateDockAfterDrag];
-    }];
-}
-
-- (void)settleDragTransform {
-    __weak typeof(self) weakSelf = self;
-    [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        typeof(self) s = weakSelf;
-        if (s != nil) s->_animContainer.transform = CGAffineTransformIdentity;
-    } completion:^(BOOL finished) {
-        typeof(self) s = weakSelf;
-        if (s != nil) [s addBreathing];
-    }];
-}
-
-- (void)playLandSquash {
-    __weak typeof(self) weakSelf = self;
-    [self pauseBreathing];
-    [UIView animateKeyframesWithDuration:0.34 delay:0 options:0 animations:^{
-        typeof(self) s = weakSelf;
-        if (s == nil) return;
-        [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:0.35 animations:^{
-            s->_animContainer.transform = CGAffineTransformMakeScale(0.94, 0.94);
-        }];
-        [UIView addKeyframeWithRelativeStartTime:0.35 relativeDuration:0.35 animations:^{
-            s->_animContainer.transform = CGAffineTransformMakeScale(1.04, 1.04);
-        }];
-        [UIView addKeyframeWithRelativeStartTime:0.70 relativeDuration:0.30 animations:^{
-            s->_animContainer.transform = CGAffineTransformIdentity;
-        }];
-    } completion:^(BOOL finished) {
-        typeof(self) s = weakSelf;
-        if (s != nil) [s addBreathing];
-    }];
-}
-
+#include "CPGestures.inc"
 #pragma mark - Size (quad tap / menu / custom %)
 
 - (NSArray<NSNumber *> *)sizePresets {
@@ -1112,6 +976,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 
 /// Sets the pet size to `pct` percent (30 – 300), keeping its centre in place.
 - (void)setScalePercent:(CGFloat)pct announce:(BOOL)announce {
+    [self restoreAvoidance:NO];
     pct = MAX(30.0, MIN(300.0, pct));
     CGRect old = _petView.frame;
     CGPoint c = CGPointMake(CGRectGetMidX(old), CGRectGetMidY(old));
@@ -1268,123 +1133,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     });
 }
 
-- (void)startActivityMotion:(NSString *)name duration:(NSTimeInterval)dur {
-    if (_animContainer == nil) return;
-    [self pauseBreathing];
-    [_animContainer.layer removeAnimationForKey:@"cp.activity"];
-    [_animContainer.layer removeAnimationForKey:@"cp.activity2"];
-    _animContainer.transform = CGAffineTransformIdentity;
-    CALayer *layer = _animContainer.layer;
-
-    if ([name isEqualToString:@"rope"]) {           // 跳绳：上下蹦 + 落地压扁
-        NSInteger hops = 12;
-        NSMutableArray *vals = [NSMutableArray array];
-        for (NSInteger i = 0; i < hops; i++) { [vals addObject:@0.0]; [vals addObject:@(-20.0)]; [vals addObject:@(-26.0)]; [vals addObject:@(-20.0)]; }
-        [vals addObject:@0.0];
-        CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.y"];
-        a.values = vals;
-        a.duration = dur;
-        a.calculationMode = kCAAnimationLinear;
-        [layer addAnimation:a forKey:@"cp.activity"];
-    } else if ([name isEqualToString:@"dance"] || [name isEqualToString:@"lion"]) {   // 摇摆
-        NSString *key = [name isEqualToString:@"lion"] ? @"transform.rotation.z" : @"transform.rotation.z";
-        CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:key];
-        a.values = @[@(-0.12), @(0.12), @(-0.12), @(0.12), @(0.0)];
-        a.duration = 0.7;
-        a.repeatCount = (float)(dur / 0.7);
-        a.autoreverses = NO;
-        [layer addAnimation:a forKey:@"cp.activity"];
-        if ([name isEqualToString:@"lion"]) {
-            CAKeyframeAnimation *b = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.y"];
-            b.values = @[@0.0, @(-12.0), @0.0, @(-12.0), @0.0];
-            b.duration = 0.55;
-            b.repeatCount = (float)(dur / 0.55);
-            [layer addAnimation:b forKey:@"cp.activity2"];
-        }
-    } else if ([name isEqualToString:@"sing"]) {     // 唱歌：轻轻点头
-        CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.y"];
-        a.values = @[@0.0, @(-6.0), @0.0, @(-6.0), @0.0];
-        a.duration = 0.8;
-        a.repeatCount = (float)(dur / 0.8);
-        [layer addAnimation:a forKey:@"cp.activity"];
-    } else if ([name isEqualToString:@"roll"]) {     // v1.22 打滚：左右大幅度晃动，不再倒立
-        CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
-        a.values = @[@0.0, @(-0.28), @(0.28), @(-0.22), @(0.22), @0.0];
-        a.duration = 0.85;
-        a.repeatCount = MAX(1.0f, floorf((float)(dur / 0.85)));
-        [layer addAnimation:a forKey:@"cp.activity"];
-    } else if ([name isEqualToString:@"eat"] || [name isEqualToString:@"snack"]) {      // 干饭/点心：等比微弹不压扁
-        CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-        a.values = @[@1.0, @0.96, @1.03, @0.96, @1.0];
-        a.duration = 0.5;
-        a.repeatCount = (float)(dur / 0.5);
-        [layer addAnimation:a forKey:@"cp.activity"];
-    } else if ([name isEqualToString:@"jump"]) {     // 蹦蹦跳
-        CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.y"];
-        a.values = @[@0.0, @(-26.0), @(-30.0), @(-26.0), @0.0, @(4.0), @0.0];
-        a.duration = 0.64;
-        a.repeatCount = (float)(dur / 0.64);
-        [layer addAnimation:a forKey:@"cp.activity"];
-    } else if ([name isEqualToString:@"spin"]) {     // v1.22 转圈圈：绕 Y 轴翻面，不倒立
-        CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.y"];
-        a.values = @[@0.0, @(M_PI), @(2 * M_PI)];
-        a.duration = 0.75;
-        a.repeatCount = MAX(1.0f, floorf((float)(dur / 0.75)));
-        [layer addAnimation:a forKey:@"cp.activity"];
-    } else if ([name isEqualToString:@"wave"]) {     // 挥挥手
-        CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
-        a.values = @[@0.0, @(7.0), @(-7.0), @(7.0), @(-7.0), @0.0];
-        a.duration = 0.6;
-        a.repeatCount = (float)(dur / 0.6);
-        [layer addAnimation:a forKey:@"cp.activity"];
-    } else if ([name isEqualToString:@"proud"]) {    // 骄傲
-        CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.y"];
-        a.values = @[@0.0, @(-8.0), @0.0];
-        a.duration = 0.9;
-        a.repeatCount = (float)(dur / 0.9);
-        [layer addAnimation:a forKey:@"cp.activity"];
-    } else if ([name isEqualToString:@"puffed"] || [name isEqualToString:@"sulk"]) {   // 气鼓鼓/委屈
-        CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
-        a.values = @[@0.0, @0.06, @-0.06, @0.06, @-0.06, @0.0];
-        a.duration = 0.5;
-        a.repeatCount = (float)(dur / 0.5);
-        [layer addAnimation:a forKey:@"cp.activity"];
-    } else if ([name isEqualToString:@"dizzy"]) {    // 头晕：晃
-        CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
-        a.values = @[@-0.18, @0.18, @-0.18, @0.18, @0.0];
-        a.duration = 0.55;
-        a.repeatCount = (float)(dur / 0.55);
-        [layer addAnimation:a forKey:@"cp.activity"];
-    } else if ([name isEqualToString:@"stroll"]) {   // 散步：来回走一段
-        UIView *host = _petView.superview;
-        if (host != nil) {
-            CGRect b = [self screenBounds];
-            CGRect f = _petView.frame;
-            CGFloat leftTarget = MAX(0, MIN(f.origin.x - 110, b.size.width - f.size.width));
-            CGFloat rightTarget = MAX(0, MIN(f.origin.x + 110, b.size.width - f.size.width));
-            CGFloat target = (f.origin.x > b.size.width / 2) ? leftTarget : rightTarget;
-            __weak typeof(self) weakSelf = self;
-            [UIView animateKeyframesWithDuration:dur delay:0 options:0 animations:^{
-                typeof(self) s = weakSelf; if (s == nil) return;
-                [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:0.5 animations:^{
-                    CGRect nf = s->_petView.frame; nf.origin.x = target; s->_petView.frame = nf;
-                }];
-                [UIView addKeyframeWithRelativeStartTime:0.5 relativeDuration:0.5 animations:^{
-                    CGRect nf = s->_petView.frame; nf.origin.x = f.origin.x; s->_petView.frame = nf;
-                }];
-            } completion:nil];
-        }
-    }
-}
-
-- (void)stopActivityMotion {
-    [_animContainer.layer removeAnimationForKey:@"cp.activity"];
-    [_animContainer.layer removeAnimationForKey:@"cp.activity2"];
-    _animContainer.transform = CGAffineTransformIdentity;
-    [self savePosition];
-    [self addBreathing];
-}
-
+#include "CPActivityMotion.inc"
 #pragma mark - Pat reactions (streak → puffed → sulk → forgive)
 
 // Meal XP and the daily bonus can cross a level in the same gesture.
@@ -1394,11 +1143,13 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     if (!_pendingRewardPet || ![_pendingRewardPet isEqual:n.object]) {
         _pendingRewardPet = [n.object copy];
         _pendingLevels = [NSMutableArray array];
+        _pendingAchievements=[NSMutableArray array];
         _pendingXP = 0;
     }
     _pendingXP += [n.userInfo[@"reward"] integerValue];
     [_pendingLevels addObjectsFromArray:n.userInfo[@"levels"]];
-    if (!_pendingXP && !_pendingLevels.count) return;
+    [_pendingAchievements addObjectsFromArray:n.userInfo[@"achievements"] ?: @[]];
+    if (!_pendingXP && !_pendingLevels.count && !_pendingAchievements.count) { _pendingRewardPet=nil; return; }
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showInteractionReward) object:nil];
     [self performSelector:@selector(showInteractionReward) withObject:nil afterDelay:0.5];
 }
@@ -1408,7 +1159,9 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     if (![cid isEqual:[self charIdForInfo:self.currentModel]] || _window.hidden || _menuPresented) return;
     NSMutableArray *lines = [NSMutableArray array];
     if (_pendingXP) [lines addObject:[NSString stringWithFormat:@"委托完成 +%ld XP",(long)_pendingXP]];
+    if (_pendingAchievements.count) [lines addObject:[@"成就：" stringByAppendingString:[_pendingAchievements componentsJoinedByString:@"、"]]];
     if (_pendingLevels.count) {
+        [self refreshAuraForCurrentCharacter];
         [self showLevelBadgeTemporarily];
         [lines addObject:[[CPPetProgress shared] levelUpRewardTextForLevels:_pendingLevels character:cid]];
     }
@@ -1476,6 +1229,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     }
     _danceMode = !_danceMode;
     if (_danceMode) {
+        _sleepMode=NO; _roamMode=NO; [self cancelRoamIfNeeded];
         CABasicAnimation *rock = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
         rock.fromValue = @(-0.12);
         rock.toValue = @(0.12);
@@ -1497,6 +1251,8 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         return;
     }
     _roamMode = !_roamMode;
+    if (_roamMode) { _sleepMode=NO; _danceMode=NO; [_animContainer.layer removeAnimationForKey:@"cp.danceMode"]; } else [self cancelRoamIfNeeded];
+    if (_roamMode && self.isDocked) [self clearDockRestoringVisible];
     if (_roamMode) _nextRoam = 0;   // 马上开始逛
     [self showBubble:(_roamMode ? @"自由漫步模式开启～" : @"我就在这儿待着") duration:2.2];
 }
@@ -1505,6 +1261,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     _sleepMode = !_sleepMode;
     NSTimeInterval now = CFAbsoluteTimeGetCurrent();
     if (_sleepMode) {
+        _danceMode=_roamMode=NO; [_animContainer.layer removeAnimationForKey:@"cp.danceMode"]; [self cancelRoamIfNeeded];
         [self showBubble:@"晚安，我去打个盹儿～" duration:2.4];
         [self enterState:CPPetStateSleeping at:now];
     } else {
@@ -1786,6 +1543,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 }
 
 - (void)maybeShowDailySummary {
+    if (_focusEnd) return;
     if (_menuPresented || _window.hidden) return;
     NSInteger hour = [[NSCalendar currentCalendar] component:NSCalendarUnitHour fromDate:[NSDate date]];
     if (hour < 20) return;
@@ -1811,6 +1569,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 }
 
 - (BOOL)maybeGreetByTimeOfDay {
+    if (_focusEnd) return NO;
     if (_menuPresented || _window.hidden || _state == CPPetStateWorking || _state == CPPetStateSleeping) return NO;
     NSInteger hour = [[NSCalendar currentCalendar] component:NSCalendarUnitHour fromDate:[NSDate date]];
     NSString *slot = [self greetKeyForHour:hour];
@@ -1975,6 +1734,9 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 - (void)showMenu {
     [self cancelCatch];
     if (_window == nil || _menuPresented) return;
+    [self checkFocus];
+    [self restoreAvoidance:NO]; [self cancelRoamIfNeeded];
+    CPPetMenu.shared.roamOn=_roamMode; CPPetMenu.shared.danceOn=_danceMode; CPPetMenu.shared.sleepOn=_sleepMode;
     // v1.24.4: 键盘弹着时打开面板 → 先把键盘收回去（不然面板只能挤在键盘上方那一截）
     UIView *inp = _activeInput;
     if (inp != nil && [inp isFirstResponder]) {
@@ -1987,7 +1749,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     CPPetModelInfo *info = self.currentModel;
     NSString *cid = [self charIdForInfo:info];
     UIView *host = _window.rootViewController.view;
-    if (host == nil) return;
+    if (!host) { _menuPresented=_window.modalActive=NO; return; }
     if (!CGRectEqualToRect(host.frame, _window.bounds)) host.frame = _window.bounds;
     __weak typeof(self) weakSelf = self;
     [[CPPetMenu shared] presentInView:host
@@ -2005,43 +1767,31 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         s->_menuPresented = NO;
         s->_window.modalActive = NO;
         s->_lastInteraction = CFAbsoluteTimeGetCurrent();
+        if (![s autoDockOn] && [s isDocked]) [s clearDockRestoringVisible];
     }];
 }
 
 - (void)handleMenuAction:(NSString *)action value:(id)value {
     _lastInteraction = CFAbsoluteTimeGetCurrent();
-    if ([action isEqualToString:@"pat"]) {
-        NSString *line = [self lineForPose:@"pat" extraKey:nil];
-        [self setTempPose:@"pat" duration:1.5 bubble:line];
+    if (_focusEnd && [action hasPrefix:@"mode_"]) { [self showBubble:@"请先结束专注" duration:2]; return; }
+    if ([action isEqual:@"focus"]) {
+        if ([value integerValue]>0) [self startFocus:[value integerValue]]; else [self focusDialog:NO];
+    } else if ([action isEqual:@"focus_stop"]) {
+        [self focusDialog:YES];
+    } else if ([action isEqual:@"redeem"]) {
+        NSString *msg=[[CPPetExtras shared] redeemItem:value forCharacter:[self charIdForInfo:self.currentModel]];
+        [self showBubble:msg duration:3];
+    } else if ([action isEqual:@"export_save"] || [action isEqual:@"import_save"]) {
+        [self archiveAction:[action isEqual:@"import_save"]];
+    } else if ([action isEqual:@"avoid"]) {
+        NSUserDefaults *ud=NSUserDefaults.standardUserDefaults;
+        BOOL off=![ud boolForKey:@"crosspet.avoidDisabled"];
+        [ud setBool:off forKey:@"crosspet.avoidDisabled"];
+        [self showBubble:off?@"智能避让已关闭":@"智能避让已开启" duration:2];
     } else if ([action isEqualToString:@"fireworks"]) {
         // v1.25.1: 烟花改到「玩耍」里
         [self cp_playFireworksLarge:NO text:[self cp_fireworksLine]];
-    } else if ([action isEqualToString:@"greet"]) {
-        NSString *line = [self lineForPose:@"happy" extraKey:@"switch"];
-        CPCharacterInfo *ci = [CPCharacterCatalog infoForId:[self charIdForInfo:self.currentModel]];
-        if (ci.greeting.length > 0) line = ci.greeting;
-        [self setTempPose:@"happy" duration:1.8 bubble:line];
-    } else if ([action isEqualToString:@"poke"]) {
-        NSString *line = [self lineForPose:@"surprised" extraKey:@"poke"];
-        if (line.length == 0) line = [self lineForPose:@"idle" extraKey:@"poke"];
-        [self setTempPose:@"surprised" duration:0.9 bubble:line];
-    } else if ([action isEqualToString:@"chat"]) {
-        if (_sulkUntil > CFAbsoluteTimeGetCurrent()) {
-            [self setTempPose:@"sulk" duration:1.8 bubble:@"哼…还在生气呢，先摸摸头或者喂点吃的再说。"];
-            return;
-        }
-        CPCharacterInfo *ci = [CPCharacterCatalog infoForId:[self charIdForInfo:self.currentModel]];
-        NSArray<NSString *> *pool = ci != nil ? ci.lines[@"idle"] : nil;
-        NSString *line = pool.count > 0 ? pool[arc4random_uniform((uint32_t)pool.count)] : [CPCharacterCatalog randomExtraLineForKey:@"chat"];
-        if (line.length == 0) line = [CPCharacterCatalog randomExtraLineForKey:@"chat"];
-        line = [[CPPetProgress shared] applyNickname:line];
-        if (line.length > 0) [self showBubble:line duration:2.6];
-    } else if ([action isEqualToString:@"care_profile"]) {
-        NSString *cid = [self charIdForInfo:self.currentModel];
-        NSInteger coins = [[NSUserDefaults standardUserDefaults] integerForKey:@"crosspet.coins"];
-        NSString *summary = [NSString stringWithFormat:@"%@\n金币 %ld",
-                             [[CPPetProgress shared] progressSummaryForCharacter:cid], (long)coins];
-        [self showBubble:summary duration:6.0];
+
     } else if ([action isEqualToString:@"fortune"]) {
         [self showBubble:[[CPPetProgress shared] dailyFortune] duration:4.0];
 
@@ -2079,12 +1829,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
             [[CPPetExtras shared] applyPlayForCharacter:[self charIdForInfo:self.currentModel]];
             [self runActivityNamed:name];
         }
-    } else if ([action isEqualToString:@"feed"]) {
-        [self feedPet];
-    } else if ([action isEqualToString:@"play"]) {
-        NSArray<NSString *> *pool = @[@"rope", @"lion", @"dance", @"stroll", @"drink", @"read"];
-        [[CPPetExtras shared] applyPlayForCharacter:[self charIdForInfo:self.currentModel]];
-        [self runActivityNamed:pool[arc4random_uniform((uint32_t)pool.count)]];
+
     } else if ([action isEqualToString:@"size"]) {
         if ([value isKindOfClass:[NSNumber class]]) [self setScalePercent:[(NSNumber *)value doubleValue] announce:YES];
         else [self cycleScale];
@@ -2095,8 +1840,11 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         [self hideForSeconds:1800];
     } else if ([action isEqualToString:@"diag"]) {
         [self showBubble:[self diagnosticsText] duration:6.0];
+
     } else if ([action isEqualToString:@"char"]) {
         NSString *cid = [value isKindOfClass:[NSString class]] ? (NSString *)value : @"";
+
+        [self resetModes]; _sessionGeneration++;
         _manualChar = cid.length > 0 ? [cid copy] : nil;
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
         if (_manualChar != nil) [ud setObject:_manualChar forKey:kManualCharKey];
@@ -2113,7 +1861,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         CPPetMoodLevel lv = (CPPetMoodLevel)[value integerValue];
         NSString *cid = [self charIdForInfo:self.currentModel];
         NSString *reply = [[CPPetExtras shared] recordMoodCheckIn:lv forCharacter:cid];
-        [self showBubble:reply duration:4.5];
+        [self showBubble:[NSString stringWithFormat:@"%@\n%@", reply, [[CPPetExtras shared] moodTrendTextDays:7]] duration:4.5];
     } else if ([action isEqualToString:@"skin"]) {
         NSString *sid = [value isKindOfClass:[NSString class]] ? (NSString *)value : @"";
         NSString *cid = [self charIdForInfo:self.currentModel];
@@ -2147,6 +1895,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
             [self showBubble:[NSString stringWithFormat:@"Lv.%ld 解锁「投骰子」哦～", (long)[[CPPetProgress shared] requiredLevelForFeature:@"dice"]] duration:2.4];
             return;
         }
+        [[CPPetExtras shared] applyPlayForCharacter:cid];
         [self showBubble:[[CPPetExtras shared] rollDice] duration:3.0];
     } else if ([action isEqualToString:@"diary"]) {
         NSString *cid = [self charIdForInfo:self.currentModel];
@@ -2166,6 +1915,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         NSArray *names = @[@"安静", @"适中", @"话痨"];
         [self showBubble:[NSString stringWithFormat:@"话痨程度：%@", names[next]] duration:2.2];
     } else if ([action isEqualToString:@"game_coin"]) {
+        [[CPPetExtras shared] applyPlayForCharacter:[self charIdForInfo:self.currentModel]];
         [self showBubble:[[CPPetExtras shared] flipCoin] duration:3.0];
     } else if ([action isEqualToString:@"mode_dance"]) {
         [self toggleDanceMode];
@@ -2203,7 +1953,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         __weak typeof(self) weakSelf = self;
         [CPPetAI generateLineForModel:m system:sys user:usr completion:^(NSString *text, NSString *error) {
             typeof(self) s = weakSelf;
-            if (s == nil) return;
+            if (!s || s.currentModel!=m) return;
             if (text.length > 0) {
                 [s showBubble:text duration:4.0];
                 return;
@@ -2220,6 +1970,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 }
 
 - (void)promptNickname {
+    if (_window.rootViewController.presentedViewController) return;
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"想让我怎么称呼你？"
                                                                message:@"台词里的 USERTAG 会替换成这个名字"
                                                         preferredStyle:UIAlertControllerStyleAlert];
@@ -2228,9 +1979,12 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         tf.text = [CPPetProgress shared].nickname;
     }];
     __weak typeof(self) weakSelf = self;
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIWindow *old=_window.windowScene.keyWindow;
+    UITextField *field=ac.textFields.firstObject;
+    void (^finish)(void)=^{self->_window.modalActive=self->_menuPresented=NO; [old makeKeyWindow];};
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a){finish();}]];
     [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull a) {
-        NSString *n = ac.textFields.firstObject.text;
+        finish(); NSString *n=field.text;
         [CPPetProgress shared].nickname = n.length > 0 ? n : nil;
         typeof(self) s = weakSelf;
         if (s != nil) {
@@ -2239,20 +1993,13 @@ typedef NS_ENUM(NSInteger, CPPetState) {
             [s showBubble:[NSString stringWithFormat:@"好嘞，%@！", [CPPetProgress shared].nickname] duration:2.2];
         }
     }]];
-    _window.modalActive = YES;
+    _menuPresented=_window.modalActive=YES; [_window makeKeyWindow];
     [_window.rootViewController presentViewController:ac animated:YES completion:nil];
 }
 
 - (void)hideForSeconds:(NSTimeInterval)seconds {
-    _window.hidden = YES;
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        typeof(self) s = weakSelf;
-        if (s == nil) return;
-        s->_window.hidden = NO;
-        s->_lastInteraction = CFAbsoluteTimeGetCurrent();
-        [s showBubble:@"我回来啦～" duration:2.0];
-    });
+    [NSUserDefaults.standardUserDefaults setDouble:NSDate.date.timeIntervalSince1970+seconds forKey:kHiddenUntilKey];
+    _window.hidden=YES;
 }
 
 - (NSString *)diagnosticsText {
@@ -2284,9 +2031,11 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 }
 
 - (CPPetState)desiredStateAt:(NSTimeInterval)now {
+    if (_focusEnd) return CPPetStateIdle;
     if (_sleepMode) return CPPetStateSleeping;
     if (_busyUntil > now) return CPPetStateWorking;
     if (_keyboardVisible || _typingUntil > now) return CPPetStateListening;
+    if (_danceMode || _roamMode) return CPPetStateIdle;
     if (now - _lastInteraction > 60) return CPPetStateSleeping;   // clawd-on-desk: 60 s idle → sleep sequence
     return CPPetStateIdle;
 }
@@ -2304,6 +2053,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
             _nextAutoActivity = now + 100 + arc4random_uniform(140);
             _nextRoam = now + 25 + arc4random_uniform(45);
             [self setPose:@"idle"];
+        _phasePose=nil;
             break;
         case CPPetStateListening:
             _nextPoseRotate = now + 2.8;
@@ -2315,7 +2065,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
             }
             break;
         case CPPetStateWorking:
-            _workPoseIndex = arc4random_uniform(2) ? 0 : 2;
+
             _nextPoseRotate = now + 3.5;
             [self restoreStatePose];
             if (arc4random_uniform(100) < 50) {
@@ -2358,7 +2108,16 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 }
 
 - (void)tick {
+    if (_window.hidden && [NSUserDefaults.standardUserDefaults objectForKey:kHiddenUntilKey] && [NSUserDefaults.standardUserDefaults doubleForKey:kHiddenUntilKey]<=NSDate.date.timeIntervalSince1970) {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:kHiddenUntilKey]; [self bringUp];
+        _lastInteraction=CFAbsoluteTimeGetCurrent();
+    }
+    [self checkFocus];
     if (_window == nil || _window.hidden || _menuPresented) return;
+    [self avoidObstructions];
+    if (_quotaAlerts.count && !_focusEnd && (_bubble.hidden || _bubble.alpha<.05) && UIApplication.sharedApplication.applicationState==UIApplicationStateActive) {
+        [self showBubble:_quotaAlerts.firstObject duration:4]; [_quotaAlerts removeObjectAtIndex:0];
+    }
     NSTimeInterval now = CFAbsoluteTimeGetCurrent();
     if (_tempPose != nil) {
         if (now < _tempPoseUntil) return;
@@ -2421,7 +2180,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         if (s == nil) return;
         if (!s->_roaming) return;
         s->_roaming = NO;
-        if (finished) [s savePosition];
+        // Autonomous roaming never replaces a manual position.
         [s addBreathing];
     }];
 }
@@ -2446,254 +2205,9 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     }
 }
 
-- (void)onInputDidBegin:(NSNotification *)n {
-    UIView *v = n.object;
-    if (![v isKindOfClass:[UITextView class]] && ![v isKindOfClass:[UITextField class]]) return;
-    if (v.window == _window) return;
-    _activeInput = v;
-}
-
-- (void)onTextChanged:(NSNotification *)n {
-    _typingUntil = CFAbsoluteTimeGetCurrent() + 2.2;
-    _lastInteraction = CFAbsoluteTimeGetCurrent();
-    // v1.25: 打字节奏小弹跳（BongoCat 式键击反应）
-    NSTimeInterval tnow = CFAbsoluteTimeGetCurrent();
-    if (_animContainer != nil && tnow - _lastTypeBounce > 0.18) {
-        _lastTypeBounce = tnow;
-        CABasicAnimation *b = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-        b.fromValue = @1.0;
-        b.toValue = @1.04;
-        b.duration = 0.08;
-        b.autoreverses = YES;
-        b.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-        [_animContainer.layer addAnimation:b forKey:@"cp.typeBounce"];
-    }
-    UIView *v = n.object;
-    if (([v isKindOfClass:[UITextView class]] || [v isKindOfClass:[UITextField class]]) && v.window != _window) {
-        _activeInput = v;
-    }
-    // v1.23: 默认开启（可在菜单关掉）
-    BOOL autoTipOn = YES;
-    id atv = [[NSUserDefaults standardUserDefaults] objectForKey:@"crosspet.promptAutoTip"];
-    if (atv != nil) autoTipOn = [atv boolValue];
-    if (!autoTipOn || _promptOptimizing) return;
-    [_promptDebounceTimer invalidate];
-    _promptCheckGen += 1;
-    NSInteger gen = _promptCheckGen;
-    __weak typeof(self) weakSelf = self;
-    _promptDebounceTimer = [NSTimer scheduledTimerWithTimeInterval:2.2 repeats:NO block:^(NSTimer *t) {
-        [weakSelf checkPromptQualityWithGen:gen];
-    }];
-}
-
-- (NSString *)cp_readTextFromInput:(UIView *)input {
-    if ([input isKindOfClass:[UITextView class]]) return ((UITextView *)input).text ?: @"";
-    if ([input isKindOfClass:[UITextField class]]) return ((UITextField *)input).text ?: @"";
-    return @"";
-}
-
-- (void)cp_clearUndoIfIdle:(NSUndoManager *)m attempts:(NSInteger)n {
-    if (m == nil || n <= 0) return;
-    if (m.groupingLevel == 0) { [m removeAllActions]; return; }
-    __weak typeof(self) ws = self;
-    dispatch_async(dispatch_get_main_queue(), ^{ [ws cp_clearUndoIfIdle:m attempts:n - 1]; });
-}
-
-- (void)cp_writeText:(NSString *)text toInput:(UIView *)input {
-    @try {
-        if ([input isKindOfClass:[UITextView class]]) {
-            UITextView *tv = (UITextView *)input;
-            if (tv.markedTextRange != nil) [tv unmarkText];   // 结束 IME 组合，避免写回被覆盖
-            tv.text = text;
-            tv.selectedRange = NSMakeRange(tv.text.length, 0);
-            if ([tv.delegate respondsToSelector:@selector(textViewDidChange:)]) {
-                [tv.delegate textViewDidChange:tv];
-            }
-            [[NSNotificationCenter defaultCenter] postNotificationName:UITextViewTextDidChangeNotification object:tv];
-            // 清掉旧文本留下的 undo 记录，否则按撤销会用越界 range 导致 NSRangeException（同 OpenMinis applyProgrammaticText）
-            [self cp_clearUndoIfIdle:tv.undoManager attempts:8];
-        } else if ([input isKindOfClass:[UITextField class]]) {
-            UITextField *tf = (UITextField *)input;
-            tf.text = text;
-            [tf sendActionsForControlEvents:UIControlEventEditingChanged];
-            [[NSNotificationCenter defaultCenter] postNotificationName:UITextFieldTextDidChangeNotification object:tf];
-        }
-    } @catch (id ex) {
-        // ignore – 写回失败不影响用户原文本
-    }
-}
-
-- (BOOL)isPetOverActiveInput {
-    UIView *input = _activeInput;
-    if (input == nil || input.window == nil || _window == nil || _petView == nil) return NO;
-    CGRect inputInPetWin = [input convertRect:input.bounds toView:_window];
-    CGRect hitZone = CGRectInset(inputInPetWin, -12.0, -12.0);
-    return CGRectIntersectsRect(_petView.frame, hitZone);
-}
-
-- (void)checkPromptQualityWithGen:(NSInteger)gen {
-    if (gen != _promptCheckGen || _promptOptimizing || _menuPresented) return;
-    NSString *text = [[self cp_readTextFromInput:_activeInput] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (text.length < 8 || [text isEqualToString:_lastCheckedPrompt]) return;
-    _lastCheckedPrompt = [text copy];
-    NSString *snapshot = [text copy];
-    NSString *sys = @"你是提示词评审助手。只针对用户输入里的原稿，用一句不超过28字的中文指出最值得补充的一点（目标 / 背景 / 约束 / 输出格式）。不要提出和原稿无关的新话题，不要评价、不要寒暄、不要举例。若已经很清晰，只回复：清晰。不要引号，不要 markdown。";
-    __weak typeof(self) weakSelf = self;
-    [CPPetAI generateLineForModel:self.currentModel system:sys user:text completion:^(NSString *tip, NSString *err) {
-        typeof(self) s = weakSelf;
-        if (s == nil || gen != s->_promptCheckGen || tip.length == 0) return;
-        // 文字已经改了就丢弃过期建议
-        NSString *nowText = [[s cp_readTextFromInput:s->_activeInput] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (![nowText isEqualToString:snapshot]) return;
-        NSString *clean = [tip stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if ([clean isEqualToString:@"清晰"] || clean.length < 2) return;
-        if (clean.length > 60) clean = [[clean substringToIndex:60] stringByAppendingString:@"…"];
-        [s showBubble:[NSString stringWithFormat:@"小建议：%@", clean] duration:5.0 force:NO];
-    }];
-}
-
-- (NSString *)cp_cleanOptimizerOutput:(NSString *)raw {
-    NSString *t = [(raw ?: @"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    // 去掉 ``` 代码围栏
-    if ([t hasPrefix:@"```"]) {
-        NSRange nl = [t rangeOfString:@"\n"];
-        if (nl.location != NSNotFound) t = [t substringFromIndex:nl.location + 1];
-        t = [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if ([t hasSuffix:@"```"]) {
-            t = [[t substringToIndex:t.length - 3] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        }
-    }
-    // 去掉「以下是优化后的提示词：」这类前言（只看第一行）
-    static NSArray<NSString *> *prefixes = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        prefixes = @[@"以下是优化后的提示词", @"以下是优化后的", @"以下是优化过的提示词", @"以下是改写后的提示词",
-                     @"这是优化后的提示词", @"优化后的提示词", @"优化后的prompt", @"优化后：", @"优化后:",
-                     @"here is the optimized prompt", @"optimized prompt:", @"optimized prompt："];
-    });
-    NSString *firstTrim = t;
-    NSString *rest = @"";
-    NSRange nl = [t rangeOfString:@"\n"];
-    if (nl.location != NSNotFound) {
-        firstTrim = [t substringToIndex:nl.location];
-        rest = [t substringFromIndex:nl.location + 1];
-    }
-    firstTrim = [firstTrim stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSCharacterSet *junk = [NSCharacterSet characterSetWithCharactersInString:@"：:。，, \t"];
-    for (NSString *p in prefixes) {
-        if (firstTrim.length < p.length) continue;
-        NSRange r = [[firstTrim lowercaseString] rangeOfString:[p lowercaseString]];
-        if (r.location != 0) continue;
-        NSString *tail = [[firstTrim substringFromIndex:p.length] stringByTrimmingCharactersInSet:junk];
-        NSString *restTrim = [rest stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (tail.length > 0 && restTrim.length > 0) t = [NSString stringWithFormat:@"%@\n%@", tail, restTrim];
-        else if (tail.length > 0) t = tail;
-        else t = restTrim;
-        break;
-    }
-    // v1.26.1: 【待补充】最多保留 1 行，多余丢掉（防「优化完变成待补充清单」）
-    NSMutableArray<NSString *> *keptLines = [NSMutableArray array];
-    NSInteger phCount = 0;
-    for (NSString *ln in [t componentsSeparatedByString:@"\n"]) {
-        if ([ln rangeOfString:@"【待补充"].location != NSNotFound) {
-            phCount += 1;
-            if (phCount > 1) continue;
-        }
-        [keptLines addObject:ln];
-    }
-    return [[keptLines componentsJoinedByString:@"\n"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-}
-
-- (NSString *)cp_stripPlaceholderLines:(NSString *)text {
-    NSMutableArray<NSString *> *kept = [NSMutableArray array];
-    for (NSString *ln in [text componentsSeparatedByString:@"\n"]) {
-        if ([ln rangeOfString:@"【待补充"].location != NSNotFound) continue;
-        [kept addObject:ln];
-    }
-    return [[kept componentsJoinedByString:@"\n"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-}
-
-- (BOOL)handleDoubleTapPromptOptimizer {
-    if (![self isPetOverActiveInput]) {
-        if (_activeInput != nil) {
-            [self showBubble:@"把我拖到输入框上再双击，就能帮你优化提示词～" duration:3.2 force:YES];
-            return YES;
-        }
-        return NO;
-    }
-    if (_promptOptimizing) return YES;
-    UIView *input = _activeInput;
-    NSString *current = [self cp_readTextFromInput:input];
-    if (_savedOriginalPrompt.length > 0 && _lastOptimizedPrompt.length > 0 && [current isEqualToString:_lastOptimizedPrompt]) {
-        NSString *orig = _savedOriginalPrompt;
-        _savedOriginalPrompt = nil;
-        _lastOptimizedPrompt = nil;
-        [self cp_writeText:orig toInput:input];
-        [self showBubble:@"已还原成你写的原文啦" duration:3.2 force:YES];
-        return YES;
-    }
-    NSString *trimmed = [current stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (trimmed.length < 2) {
-        [self showBubble:@"输入框还是空的，先写点内容吧～" duration:2.8 force:YES];
-        return YES;
-    }
-    _promptOptimizing = YES;
-    _promptOptGen += 1;
-    NSInteger ogen = _promptOptGen;
-    _savedOriginalPrompt = [current copy];
-    NSString *origSnapshot = [current copy];
-    [self showBubble:@"正在帮你优化提示词…" duration:4.0 force:YES];
-    NSString *sys = @"你是提示词优化器：把用户草稿改写成一份更清晰、可直接发送的提示词。\n"
-        @"规则：\n"
-        @"1. 只增不删：原稿里的目标、对象、数量、字段名、文件名、格式、约束、示例、先后顺序全部保留，不得删改、不得合并、不得用「等」概括。\n"
-        @"2. 原稿里的步骤/清单按原顺序逐条编号保留，禁止合并、禁止减少步骤数。\n"
-        @"3. 优化做法：把原稿没明说、但正常执行时本就该交代的东西，补成具体的一句话（例如：先定位原因再动手、给出修改后的完整文件、说明改了哪里），最多补 2–3 句，必须和原稿目标直接相关、具体可执行。\n"
-        @"4. 严禁添加原稿没有涉及的内容：背景介绍、角色设定、客套话、示例答案、虚构数据/数字/库名/版本号/技术选型、注意事项、风险提示、免责声明、总结。\n"
-        @"5. 禁止输出【待补充】清单：原稿虽然短但意思明确时，直接写成一句通顺的增强版就行；只有原稿完全没说做什么（例如只写了「帮我弄一下」）才写 1 个「【待补充：…】」，最多 1 个。\n"
-        @"6. 语言、人称、口气跟随原稿（中文→中文，英文→英文）。\n"
-        @"7. 长度贴着原稿走：原稿一句话，输出 1–3 句；通常不超过原稿的 2–3 倍，不要写成模板或长文。\n"
-        @"8. 原稿是寒暄/闲聊/没有可执行任务时，原样输出，不要扩写。\n"
-        @"9. 只输出最终提示词正文：不要「以下是优化后的提示词」之类的说明，不要 markdown 标题、代码块、引用；不得用省略号代替内容。";
-    // v1.24: 输出上限按原文长度自适应（最低 1024，最高 4096），截断由 CPPetAI 自动加倍重试
-    NSInteger optMaxTokens = (NSInteger)trimmed.length * 2 + 512;
-    if (optMaxTokens < 1024) optMaxTokens = 1024;
-    if (optMaxTokens > 4096) optMaxTokens = 4096;
-    __weak typeof(self) weakSelf = self;
-    [CPPetAI generateTextForModel:self.currentModel system:sys user:trimmed maxTokens:optMaxTokens completion:^(NSString *opt, NSString *err) {
-        typeof(self) s = weakSelf;
-        if (s == nil) return;
-        if (ogen != s->_promptOptGen) return;   // 过期回调，丢弃
-        s->_promptOptimizing = NO;
-        NSString *clean = [s cp_cleanOptimizerOutput:opt];
-        if (clean.length == 0) {
-            s->_savedOriginalPrompt = nil;
-            NSString *why = err.length > 0 ? err : @"模型没有返回内容";
-            if (why.length > 40) why = [[why substringToIndex:40] stringByAppendingString:@"…"];
-            [s showBubble:[NSString stringWithFormat:@"优化失败：%@", why] duration:4.0 force:YES];
-            return;
-        }
-        if (![[s cp_readTextFromInput:input] isEqualToString:origSnapshot]) {
-            s->_savedOriginalPrompt = nil;
-            [s showBubble:@"你刚改了内容，先保留你的版本" duration:3.0 force:YES];
-            return;
-        }
-        // v1.26.1: 去掉【待补充】占位后和原稿一模一样 → 等于没优化，别写回
-        NSString *origTrim = [origSnapshot stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if ([[s cp_stripPlaceholderLines:clean] isEqualToString:origTrim]) {
-            s->_savedOriginalPrompt = nil;
-            s->_promptOptimizing = NO;
-            [s showBubble:@"这句已经够清晰啦，先不动～" duration:3.4 force:YES];
-            return;
-        }
-        s->_lastOptimizedPrompt = [clean copy];
-        s->_lastCheckedPrompt = [clean copy];
-        [s cp_writeText:clean toInput:input];
-        [s showBubble:@"已优化 ✨ 不满意再双击我变回原文" duration:4.5 force:YES];
-    }];
-    return YES;
-}
-
+#include "CPPrompt.inc"
 - (void)tickIdle:(NSTimeInterval)now {
+    if (_focusEnd || _avoiding || _draggingPet || _danceMode || _catchBall) return;
     if (now >= _nextRoam && !_roaming && ![self isDocked] && !_dockPeeked) {
         _nextRoam = now + (_roamMode ? 8 + arc4random_uniform(12) : 45 + arc4random_uniform(70));
         [self startFreeRoam];
@@ -2762,10 +2276,8 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 - (void)tickWorking:(NSTimeInterval)now {
     if (now < _nextPoseRotate) return;
     _nextPoseRotate = now + 4.5 + arc4random_uniform(25) / 10.0;
-    NSArray<NSString *> *pool = @[@"thinking", @"reading", @"writing", @"running", @"searching", @"delegating"];
-    _workPoseIndex = (_workPoseIndex + 1) % (NSInteger)pool.count;
-    NSString *p = pool[(NSUInteger)_workPoseIndex % pool.count];
-    [self setPose:p];
+    NSString *p=_phasePose ?: @"thinking";
+    if (![_currentPose isEqual:p]) [self setPose:p];
     if (now >= _nextWorkBubble) {
         _nextWorkBubble = now + (18 + arc4random_uniform(17)) * [self chatterMultiplier];
         NSString *l = arc4random_uniform(2) ? [self lineForPose:p extraKey:@"work"] : [self lineForPose:p extraKey:nil];
@@ -2776,8 +2288,22 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 #pragma mark - App notifications
 
 - (void)onBusy:(NSNotification *)n {
+    if (_focusEnd) return;
     _busyUntil = CFAbsoluteTimeGetCurrent() + 4.5;
-    [self scheduleToneCheck];   // v1.27: 看看用户刚发的消息是什么语气
+}
+
+// Coarse tone cue from the settled message ledger, with no message text.
+- (void)onUserPrompt:(NSNotification *)n {
+    if (_focusEnd) return;
+    NSString *sid = n.userInfo[@"sessionId"];
+    if (![sid isKindOfClass:NSString.class] || ![sid isEqualToString:self.currentModel.sessionId ?: @""]) return;
+    NSString *pid = n.userInfo[@"promptId"];
+    if ([pid isKindOfClass:NSString.class] && pid.length) {
+        if (_lastUserMsgId == nil) _lastUserMsgId = [pid copy];   // startup baseline is already handled by the monitor
+        else if ([_lastUserMsgId isEqualToString:pid]) return;
+        else _lastUserMsgId = [pid copy];
+    }
+    if ([n.object isKindOfClass:NSString.class]) [self reactToUserToneText:n.object];
 }
 
 #pragma mark - v1.27 语气感知
@@ -2795,6 +2321,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 }
 
 - (void)checkUserTone {
+    if (_focusEnd) return;
     if (_window.hidden || _menuPresented) return;
     NSString *sid = self.currentModel.sessionId;
     if (sid.length == 0) return;
@@ -2844,113 +2371,27 @@ static BOOL CPTextHasAny(NSString *t, NSArray<NSString *> *keys) {
         NSArray<NSString *> *pool = @[@"hum", @"stretch", @"yawn", @"surprised", @"asking"];
         pose = pool[arc4random_uniform((uint32_t)pool.count)];
         __weak typeof(self) weakSelf = self;
+        NSUInteger generation = _sessionGeneration;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             typeof(self) s = weakSelf;
-            if (s == nil || s->_window.hidden || s->_menuPresented) return;
+            if (s == nil || s->_sessionGeneration != generation || s->_focusEnd || s->_window.hidden || s->_menuPresented) return;
             [s setTempPose:pose duration:1.6 bubble:nil];
         });
         return;
     }
     __weak typeof(self) weakSelf = self;
+    NSUInteger generation = _sessionGeneration;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         typeof(self) s = weakSelf;
-        if (s == nil || s->_window.hidden || s->_menuPresented) return;
+        if (s == nil || s->_sessionGeneration != generation || s->_focusEnd || s->_window.hidden || s->_menuPresented) return;
         NSString *line = [s lineForPose:pose extraKey:nil];
         [s setTempPose:pose duration:2.2 bubble:line];
     });
 }
 
-- (long long)consumeTokensForSession:(NSString *)sid {
-    if (sid.length == 0) return 0;
-    long long total = [[CPModelMonitor shared] tokenUsageForSession:sid];
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSString *key = [@"crosspet.tokenFeed." stringByAppendingString:sid];
-    id v = [ud objectForKey:key];
-    if (v == nil) {                     // 第一次见到这个会话：只记基线，不追认历史 token
-        if (total > 0) [ud setObject:@(total) forKey:key];
-        return 0;
-    }
-    long long last = [v longLongValue];
-    if (total <= last) return 0;
-    [ud setObject:@(total) forKey:key];
-    return total - last;
-}
-
-- (void)onLoopEnded:(NSNotification *)n {
-    _busyUntil = 0;
-    CPPetProgress *prog = [CPPetProgress shared];
-    NSString *cid = [self charIdForInfo:self.currentModel];
-    NSString *sid = [n.object isKindOfClass:[NSString class]] ? (NSString *)n.object : nil;
-    [prog touchTodayForCharacter:cid];
-    NSArray<NSNumber *> *levelUps = [prog recordSessionForCharacter:cid];   // 含 +25 XP
-    long long deltaTokens = [self consumeTokensForSession:sid];
-    if (deltaTokens > 0) {
-        NSArray<NSNumber *> *tl = [prog feedTokens:(NSInteger)deltaTokens forCharacter:cid];
-        if (tl.count > 0) levelUps = [levelUps arrayByAddingObjectsFromArray:tl];
-    }
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        typeof(self) s = weakSelf;
-        if (s == nil || s->_state == CPPetStateSleeping || s->_window.hidden || s->_menuPresented) return;
-        NSString *l = [s lineForPose:@"happy" extraKey:arc4random_uniform(2) ? @"work" : nil];
-        l = [[CPPetProgress shared] applyNickname:l];
-
-        // v1.10: 按角色升级 / 解锁成就 / 吃 token，延迟到庆祝气泡之后逐个播报
-        NSArray<NSString *> *fresh = [[CPPetProgress shared] checkAchievementsForCharacter:cid];
-        NSMutableArray<NSString *> *notes = [NSMutableArray array];
-        if (deltaTokens >= 1000) {
-            [notes addObject:[NSString stringWithFormat:@"吃掉 %lld token ～", deltaTokens]];
-        }
-        if (levelUps.count > 0) {
-            NSString *reward = [[CPPetProgress shared] levelUpRewardTextForLevels:levelUps character:cid];
-            [notes addObject:reward];
-            [[CPPetExtras shared] recordDiaryEvent:[NSString stringWithFormat:@"升到 Lv.%@", levelUps.lastObject] forCharacter:cid];
-            [s refreshAuraForCurrentCharacter];
-        }
-        if (fresh.count > 3) {
-            [notes addObject:[NSString stringWithFormat:@"解锁 %lu 项成就 🏆", (unsigned long)fresh.count]];
-        } else {
-            for (NSString *a in fresh) [notes addObject:[NSString stringWithFormat:@"成就解锁：%@", a]];
-        }
-        [s setTempPose:@"happy" duration:2.2 bubble:l];
-        [s refreshLevelBadge];
-        if (notes.count > 0) {
-            [s playFireworks];
-            __weak typeof(self) weakS = s;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                [weakS announceNotes:notes fromIndex:0];
-            });
-        }
-    });
-}
-
-- (void)announceNotes:(NSArray<NSString *> *)notes fromIndex:(NSInteger)idx {
-    if (idx >= (NSInteger)notes.count || _window.hidden || _menuPresented) {
-        _lastInteraction = CFAbsoluteTimeGetCurrent();
-        return;
-    }
-    [self showBubble:notes[idx] duration:2.4];
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [weakSelf announceNotes:notes fromIndex:idx + 1];
-    });
-}
-
-- (void)onKeyboardShow:(NSNotification *)n {
-    NSDictionary *info = [n.userInfo isKindOfClass:[NSDictionary class]] ? n.userInfo : nil;
-    CGRect kf = [info[UIKeyboardFrameEndUserInfoKey] isKindOfClass:[NSValue class]]
-                    ? [((NSValue *)info[UIKeyboardFrameEndUserInfoKey]) CGRectValue]
-                    : CGRectZero;
-    _keyboardHeight = (kf.size.height > 40 && kf.size.height < [self screenBounds].size.height * 0.7) ? kf.size.height : 320;
-    _keyboardVisible = YES;
-    _lastInteraction = CFAbsoluteTimeGetCurrent();
-}
-
-- (void)onKeyboardHide:(NSNotification *)n {
-    _keyboardVisible = NO;
-    _keyboardHeight = 0;
-    _lastInteraction = CFAbsoluteTimeGetCurrent();
-}
+#include "CPRewards.inc"
+#include "CPAvoidance.inc"
+#include "CPCompanion.inc"
 
 - (void)onSceneActivated:(NSNotification *)n {
     __weak typeof(self) weakSelf = self;

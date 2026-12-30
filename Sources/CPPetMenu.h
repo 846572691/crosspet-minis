@@ -11,6 +11,7 @@ typedef void (^CPPetMenuCallback)(NSString *action, id _Nullable value);
 
 @interface CPPetMenu : NSObject
 + (instancetype)shared;
+@property(nonatomic) BOOL danceOn, roamOn, sleepOn;
 /// Shows the sheet over `hostView`. Callback actions:
 ///   @"pat", @"greet", @"size", @"resetpos", @"hide30", @"diag",
 ///   @"char" (value = NSString charId, or @"" for auto)

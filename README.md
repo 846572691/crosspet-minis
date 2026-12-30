@@ -31,17 +31,17 @@
 
 ## 安装
 
-从 Releases 下载（版本 `1.25.2`）：
+从 Releases 下载（版本 `1.31.0`）：
 
 | 文件 | 用途 |
 |---|---|
-| `com.crosspet.minis_1.25.2_iphoneos-arm64.deb` | 越狱 rootless（Dopamine / palera1n rootless / ElleKit），装到 `/var/jb` |
-| `com.crosspet.minis_1.25.2_iphoneos-arm.deb` | 越狱 rootful（checkra1n / unc0ver 等） |
+| `com.crosspet.minis_1.31.0_iphoneos-arm64.deb` | 越狱 rootless（Dopamine / palera1n rootless / ElleKit），装到 `/var/jb` |
+| `com.crosspet.minis_1.31.0_iphoneos-arm.deb` | 越狱 rootful（checkra1n / unc0ver 等） |
 | `CrossPetMinis.dylib` | 单文件（立绘已内嵌），给注入工具 / IPA 注入用 |
 
 ```sh
-dpkg -i com.crosspet.minis_1.25.2_iphoneos-arm64.deb    # rootless
-dpkg -i com.crosspet.minis_1.25.2_iphoneos-arm.deb      # rootful
+dpkg -i com.crosspet.minis_1.31.0_iphoneos-arm64.deb    # rootless
+dpkg -i com.crosspet.minis_1.31.0_iphoneos-arm.deb      # rootful
 killall -9 Minis
 ```
 
@@ -65,7 +65,7 @@ make package FINALPACKAGE=1 TARGET_CODESIGN_FLAGS="-S -Cadhoc" \
 python3 tools/verify_blob.py .theos/obj/arm64/CrossPetMinis.dylib   # 应输出 VERIFY OK: 754/754 entries
 ```
 
-仓库已带 `build/assets.bin`（v1.25.2，754 条目 / 15.58 MB）。想从 CrossPet 原始素材重建：
+仓库已带 `build/assets.bin`（754 条目 / 15.58 MB，沿用 v1.25.2 素材）。想从 CrossPet 原始素材重建：
 
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/lokicorvus/crosspet

@@ -20,6 +20,18 @@ extern NSString * const CPModelBusyNotification;
 //   object   = sessionId (NSString)
 extern NSString * const CPModelLoopEndedNotification;
 
+// Posted on the main thread after committed message state is observed.
+//   CPWorkPhase:   object = @"thinking" / @"writing" / @"running" / @"searching" / @"asking" / @"error" / @""
+//                  userInfo = @{ @"sessionId": NSString }
+//   CPUserPrompt:  object = coarse tone cue (never the transcript)
+//                  userInfo = @{ @"sessionId": NSString, @"promptId": NSString }
+//   CPSettledTurn: object = CPPetModelInfo (serving provider/model of this group)
+//                  userInfo = @{ @"active": NSNumber, @"failed": NSNumber, @"credit": NSNumber,
+//                                @"tokens": NSNumber, @"sessionId": NSString }
+extern NSString * const CPWorkPhaseNotification;
+extern NSString * const CPUserPromptNotification;
+extern NSString * const CPSettledTurnNotification;
+
 // ---------------------------------------------------------------------------
 // Assets (linked into the dylib via -sectcreate __DATA __cpassets)
 // ---------------------------------------------------------------------------

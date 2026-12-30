@@ -195,11 +195,22 @@
             rel, t[@"affinity"], t[@"vitality"], t[@"snark"], t[@"wisdom"]];
 }
 
+- (void)notifyInteraction:(NSString *)cid levels:(NSArray *)levels reward:(NSInteger)reward achievements:(NSArray *)fresh {
+    [NSNotificationCenter.defaultCenter postNotificationName:@"CPInteractionXP" object:cid
+        userInfo:@{@"levels":levels, @"reward":@(reward), @"achievements":fresh}];
+}
+
 - (NSArray<NSNumber *> *)addXP:(NSInteger)amount forCharacter:(NSString *)cid reason:(NSString *)reason {
     if (amount <= 0) return @[];
-    [self setNum:[self xpForCharacter:cid] + amount suffix:@"xp" forCharacter:cid];
-    NSInteger inLevel = [self xpInLevelForCharacter:cid] + amount;
+    NSInteger previous = [self xpForCharacter:cid];
+    NSInteger inLevel = [self xpInLevelForCharacter:cid];
     NSInteger level = [self levelForCharacter:cid];
+    // Reject corrupt carry and unbounded level arrays before changing defaults.
+    if (amount > 600006000000LL || previous < 0 || previous > NSIntegerMax - amount ||
+        level > NSIntegerMax / 120 - 1 || inLevel < 0 || inLevel >= 120 * level ||
+        inLevel > NSIntegerMax - amount) return @[];
+    [self setNum:previous + amount suffix:@"xp" forCharacter:cid];
+    inLevel += amount;
     NSMutableArray<NSNumber *> *levels = [NSMutableArray array];
     NSInteger need = 120 * level;
     while (inLevel >= need && need > 0) {
@@ -210,10 +221,10 @@
     }
     [self setNum:inLevel suffix:@"xpInLevel" forCharacter:cid];
     [self setNum:level suffix:@"level" forCharacter:cid];
-    if ([reason isEqual:@"meal"] || [reason isEqual:@"quest"]) {
+    if ([reason isEqual:@"meal"] || [reason isEqual:@"quest"] ||
+        [reason isEqual:@"focus"] || [reason isEqual:@"box"]) {
         NSArray *fresh = [self checkAchievementsForCharacter:cid];
-        [NSNotificationCenter.defaultCenter postNotificationName:@"CPInteractionXP" object:cid
-            userInfo:@{@"levels":levels, @"reward":@([reason isEqual:@"quest"] ? amount : 0), @"achievements":fresh}];
+        [self notifyInteraction:cid levels:levels reward:([reason isEqual:@"quest"] ? amount : 0) achievements:fresh];
     }
     return levels;
 }
@@ -313,15 +324,17 @@
     if (arr.count > 60) arr = [[arr subarrayWithRange:NSMakeRange(arr.count - 60, 60)] mutableCopy];
     [_ud setObject:arr forKey:[self key:@"waterHistory" forCharacter:cid]];
     NSInteger streak = 0;
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     NSDate *d = [NSDate date];
     for (NSInteger i = 0; i < 60; i++) {
         NSString *k = [self dayKey:d];
         if ([arr containsObject:k]) streak++;
-        else if (i > 0) break;
-        d = [d dateByAddingTimeInterval:-86400];
+        else break;
+        d = [calendar dateByAddingUnit:NSCalendarUnitDay value:-1 toDate:d options:0];
     }
     [self setNum:streak suffix:@"waterStreak" forCharacter:cid];
-    [self checkAchievementsForCharacter:cid];
+    NSArray *fresh = [self checkAchievementsForCharacter:cid];
+    if (fresh.count) [self notifyInteraction:cid levels:@[] reward:0 achievements:fresh];
 }
 - (NSInteger)waterStreakForCharacter:(NSString *)cid { return [self num:@"waterStreak" forCharacter:cid]; }
 

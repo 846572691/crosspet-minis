@@ -5,10 +5,14 @@
 
 #import "CPPet.h"
 #import <sqlite3.h>
+#import "CPUsageLedger.h"
 
 NSString * const CPModelDidChangeNotification = @"CPModelDidChangeNotification";
 NSString * const CPModelBusyNotification = @"CPModelBusyNotification";
 NSString * const CPModelLoopEndedNotification = @"CPModelLoopEndedNotification";
+NSString * const CPWorkPhaseNotification = @"CPWorkPhase";
+NSString * const CPUserPromptNotification = @"CPUserPrompt";
+NSString * const CPSettledTurnNotification = @"CPSettledTurn";
 
 #pragma mark - JSON helpers
 
@@ -137,6 +141,13 @@ NSString *CPCharacterForModel(NSString *modelId, NSString *displayName, NSString
     NSTimer *_pollTimer;
     NSString *_lastTopProbe;
     NSTimeInterval _lastConfigMTime;
+    NSTimeInterval _bootTime;
+    dispatch_queue_t _ledgerQueue;
+    sqlite3 *_ledgerDB;
+    NSMutableDictionary<NSString *, CPUsageLedger *> *_ledgers;
+    NSMutableDictionary<NSString *, NSString *> *_lastPhases;
+    NSMutableDictionary<NSString *, NSString *> *_lastPrompts;
+    NSMutableSet<NSString *> *_observedSessions;
 }
 @property (nonatomic, strong, readwrite) CPPetModelInfo *current;
 @end
@@ -154,6 +165,12 @@ NSString *CPCharacterForModel(NSString *modelId, NSString *displayName, NSString
     self = [super init];
     if (self) {
         _bindingSigs = [NSMutableDictionary dictionary];
+        _bootTime = [NSDate date].timeIntervalSince1970;
+        _ledgerQueue = dispatch_queue_create("com.crosspet.minis.ledger", DISPATCH_QUEUE_SERIAL);
+        _ledgers = [NSMutableDictionary dictionary];
+        _lastPhases = [NSMutableDictionary dictionary];
+        _lastPrompts = [NSMutableDictionary dictionary];
+        _observedSessions = [NSMutableSet set];
     }
     return self;
 }
@@ -449,6 +466,155 @@ static void CPCollectPartsText(id obj, NSMutableString *out) {
     return info;
 }
 
+
+#pragma mark Verified root sessions and settled ledgers
+
+- (BOOL)isRootSession:(NSString *)sid {
+    if (sid.length == 0) return NO;
+    sqlite3 *db = [self db];
+    if (db == NULL) return NO;
+    sqlite3_stmt *st = NULL;
+    const char *sql = "SELECT parent_session_id FROM sessions WHERE id = ?";
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) {
+        // Very old schema: no lineage column, but the session row must exist.
+        st = NULL;
+        if (sqlite3_prepare_v2(db, "SELECT 1 FROM sessions WHERE id = ?", -1, &st, NULL) != SQLITE_OK) return NO;
+        sqlite3_bind_text(st, 1, sid.UTF8String, -1, SQLITE_TRANSIENT);
+        BOOL exists = sqlite3_step(st) == SQLITE_ROW;
+        sqlite3_finalize(st);
+        return exists;
+    }
+    sqlite3_bind_text(st, 1, sid.UTF8String, -1, SQLITE_TRANSIENT);
+    BOOL root = NO;
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        const unsigned char *p = sqlite3_column_text(st, 0);
+        root = (sqlite3_column_type(st, 0) == SQLITE_NULL || p == NULL || p[0] == 0);
+    }
+    sqlite3_finalize(st);
+    return root;
+}
+
+// Owned exclusively by _ledgerQueue. A failed read never advances receipts.
+- (sqlite3 *)ledgerDB {
+    if (_ledgerDB != NULL) return _ledgerDB;
+    NSString *path = CPMinisDBPath();
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return NULL;
+    sqlite3 *h = NULL;
+    if (sqlite3_open_v2(path.fileSystemRepresentation, &h, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, NULL) != SQLITE_OK) {
+        if (h) sqlite3_close_v2(h);
+        return NULL;
+    }
+    sqlite3_busy_timeout(h, 300);
+    _ledgerDB = h;
+    return _ledgerDB;
+}
+
+- (CPPetModelInfo *)infoForLedgerRow:(NSDictionary *)row sessionId:(NSString *)sid {
+    NSString *model = CPStr(row[@"model"]) ?: @"";
+    NSString *inst = CPStr(row[@"instance"]) ?: @"";
+    NSString *type = CPStr(row[@"type"]) ?: @"";
+    NSString *display = CPStr(row[@"display"]) ?: @"";
+    NSDictionary *entry = nil;
+    for (NSDictionary *e in [self entries]) {
+        if ([inst isEqual:CPStr(e[@"providerInstanceId"]) ?: @""] &&
+            [model isEqual:CPStr(CPEntryModel(e)[@"id"]) ?: @""]) { entry = e; break; }
+    }
+    CPPetModelInfo *info = entry ? [self infoFromEntry:entry sessionId:sid source:@"settled-turn"] : nil;
+    if (info == nil) {
+        info = [[CPPetModelInfo alloc] init];
+        info.sessionId = sid;
+        info.entryKey = (inst.length && model.length) ? [NSString stringWithFormat:@"%@/%@", inst, model] : model;
+        info.modelId = model;
+        info.provider = @"";
+        info.instanceId = inst;
+        info.source = @"settled-turn";
+    }
+    if (display.length > 0) info.displayName = display;
+    else if (info.displayName.length == 0) info.displayName = model;
+    if (type.length > 0) info.providerType = type;
+    if (info.instanceLabel.length == 0) {
+        for (NSDictionary *i in [self instances]) {
+            if ([inst isEqual:CPStr(i[@"id"]) ?: @""]) { info.instanceLabel = CPStr(i[@"label"]) ?: @""; break; }
+        }
+    }
+    info.characterId = CPCharacterForModel(info.modelId, info.displayName, info.provider, info.providerType);
+    return info;
+}
+
+- (void)observeSession:(NSString *)sid {
+    if (sid.length == 0 || ![self isRootSession:sid]) return;
+    [_observedSessions addObject:sid];
+    NSString *key = [sid copy];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(_ledgerQueue, ^{
+        CPModelMonitor *m = weakSelf;
+        if (m == nil) return;
+        CPUsageLedger *ledger = m->_ledgers[key];
+        if (ledger == nil) {
+            ledger = [[CPUsageLedger alloc] initWithStart:m->_bootTime];
+            m->_ledgers[key] = ledger;
+        }
+        NSArray *settled = [ledger read:[m ledgerDB] session:key settle:YES];
+        if (settled == nil) return;
+        NSString *phase = ledger.phase ?: @"";
+        NSString *promptID = ledger.promptID ?: @"";
+        NSString *tone = ledger.tone ?: @"";
+        NSTimeInterval promptAt = ledger.promptAt;
+        dispatch_async(dispatch_get_main_queue(), ^{ [m applyLedgerEvents:settled phase:phase prompt:promptID tone:tone promptAt:promptAt session:key]; });
+    });
+}
+
+- (void)applyLedgerEvents:(NSArray *)settled phase:(NSString *)phase prompt:(NSString *)promptID
+                     tone:(NSString *)tone promptAt:(NSTimeInterval)promptAt session:(NSString *)sid {
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    BOOL newPrompt = NO;
+    if (promptID.length > 0) {
+        NSString *oldPrompt = _lastPrompts[sid];
+        if (![promptID isEqualToString:oldPrompt ?: @""]) {
+            _lastPrompts[sid] = promptID;
+            BOOL bootPrompt = oldPrompt == nil && promptAt > 0 && promptAt < _bootTime - 1.0;
+            newPrompt = !bootPrompt;
+        }
+    }
+    BOOL appActive = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+    BOOL switched = NO;
+    if (newPrompt && appActive && ![_current.sessionId ?: @"" isEqualToString:sid] && [self isRootSession:sid]) {
+        // Only a fresh user prompt can move the pet to another conversation;
+        // background tool commits, retries and metadata updates cannot.
+        _activeSessionId = [sid copy];
+        [self refreshNow];
+        switched = YES;
+    }
+    NSString *oldPhase = _lastPhases[sid] ?: @"";
+    if (![phase isEqualToString:oldPhase] || (switched && phase.length > 0)) {
+        _lastPhases[sid] = phase;
+        [nc postNotificationName:CPWorkPhaseNotification object:phase userInfo:@{@"sessionId": sid}];
+    }
+    if (newPrompt && tone.length > 0) {
+        // Queued after refreshNow's model-change notification. No transcript.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [nc postNotificationName:CPUserPromptNotification object:tone userInfo:@{@"sessionId": sid, @"promptId": promptID}];
+        });
+    }
+    if (settled.count > 0) {
+        for (NSDictionary *g in settled) {
+            NSDictionary *row = g[@"row"];
+            if (![row isKindOfClass:NSDictionary.class]) continue;
+            CPPetModelInfo *info = [self infoForLedgerRow:row sessionId:sid];
+            BOOL active = [sid isEqualToString:_current.sessionId ?: @""];
+            [nc postNotificationName:CPSettledTurnNotification object:info userInfo:@{
+                @"active": @(active), @"failed": @([g[@"failed"] boolValue]),
+                @"credit": @([g[@"credit"] boolValue]), @"tokens": @([g[@"tokens"] longLongValue]),
+                @"sessionId": sid
+            }];
+        }
+        // Let quota and other observers reload once after real receipts exist.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter] postNotificationName:CPModelLoopEndedNotification object:sid];
+        });
+    }
+}
+
 #pragma mark Refresh
 
 static NSString *CPSignature(id obj) {
@@ -584,18 +750,27 @@ static NSString *CPSignature(id obj) {
     NSString *probe = [self topSessionProbe];
     if (probe.length > 0 && ![_lastTopProbe isEqualToString:probe]) {
         _lastTopProbe = probe;
+        NSRange bar = [probe rangeOfString:@"|"];
+        if (bar.location != NSNotFound) [self observeSession:[probe substringToIndex:bar.location]];
         [self scheduleRefreshAfter:0.2];
     }
 }
 
 - (void)onAppActive:(NSNotification *)n {
-    CPOnMain(^{ [self scheduleRefreshAfter:0.3]; });
+    CPOnMain(^{
+        // Re-read known conversations after suspension; notifications are not
+        // queued by the app while it is in the background.
+        for (NSString *sid in [self->_observedSessions copy]) [self observeSession:sid];
+        if (self->_activeSessionId.length > 0) [self observeSession:self->_activeSessionId];
+        [self scheduleRefreshAfter:0.3];
+    });
 }
 
 - (void)onBindingChanged:(NSNotification *)n {
     NSString *sid = CPStr(n.userInfo[@"sessionId"]) ?: CPStr(n.object);
     CPOnMain(^{
         if (sid.length > 0) self->_activeSessionId = sid;
+        [self observeSession:sid];
         [self scheduleRefreshAfter:0.05];
     });
 }
@@ -603,13 +778,9 @@ static NSString *CPSignature(id obj) {
 - (void)onSessionActivity:(NSNotification *)n {
     NSString *sid = CPStr(n.object);
     CPOnMain(^{
-        BOOL appActive = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
-        BOOL top = (sid.length == 0) || [self isTopLevelSession:sid];
-        if (sid.length > 0 && appActive && top) self->_activeSessionId = sid;
-        BOOL mine = (sid.length == 0) || [sid isEqualToString:self->_activeSessionId ?: @""];
-        if (appActive && top && mine) {
-            [[NSNotificationCenter defaultCenter] postNotificationName:CPModelBusyNotification object:sid];
-        }
+        // Active-session changes are driven by CPUsageLedger's fresh prompt
+        // check below, never by background commits or title edits.
+        if (sid.length > 0) [self observeSession:sid];
         [self scheduleRefreshAfter:0.35];
     });
 }
@@ -618,7 +789,8 @@ static NSString *CPSignature(id obj) {
     NSString *sid = CPStr(n.object);
     CPOnMain(^{
         BOOL appActive = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
-        if (sid.length > 0 && appActive && [self isTopLevelSession:sid]) self->_activeSessionId = sid;
+        if (sid.length > 0 && appActive && [self isRootSession:sid]) self->_activeSessionId = sid;
+        [self observeSession:sid];
         [self scheduleRefreshAfter:0.3];
     });
 }
@@ -626,9 +798,10 @@ static NSString *CPSignature(id obj) {
 - (void)onLoopEnded:(NSNotification *)n {
     NSString *sid = CPStr(n.object);
     CPOnMain(^{
-        if (sid.length > 0 && [self isTopLevelSession:sid]) self->_activeSessionId = sid;
+        // Detached VMs may belong to background conversations. Observe the
+        // database instead of treating this notification as a receipt.
+        if (sid.length > 0) [self observeSession:sid];
         [self scheduleRefreshAfter:0.1];
-        [[NSNotificationCenter defaultCenter] postNotificationName:CPModelLoopEndedNotification object:sid];
     });
 }
 

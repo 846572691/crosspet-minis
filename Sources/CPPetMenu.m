@@ -262,7 +262,8 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
     _iconView.frame = CGRectMake(14, (h - 20) * 0.5, 20, 20);
-    _titleLabel.frame = CGRectMake(44, 0, w - 130, h);
+    _titleLabel.adjustsFontSizeToFitWidth=YES; _titleLabel.minimumScaleFactor=.72;
+    _titleLabel.frame = CGRectMake(44, 0, MAX(1,w - (_detailLabel.text.length ? 188 : 75)), h);
     if (_chevron) _chevron.frame = CGRectMake(w - 22, (h - 13) * 0.5, 10, 13);
     if (_detailLabel) _detailLabel.frame = CGRectMake(w - 138, 0, _chevron ? 108 : 122, h);
     if (_sep) _sep.frame = CGRectMake(44, h - 0.5, w - 44, 0.5);
@@ -428,6 +429,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
     if (self.submenu != nil) [self closeSubmenu];
     UIView *ov = self.overlay;
     if (ov == nil) return;
+    ov.userInteractionEnabled=NO; self.callback=nil;
     self.overlay = nil;
     // Clear the modal flags NOW — the fade-out is cosmetic.
     void (^notify)(void) = self.onDismissBlock;
@@ -611,9 +613,9 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
     y += 112;
 
     // ---- 额度用量卡片（原生快照 + 本机月度 Token 预算） ----
-    CPQuotaCard *quotaCard = [[CPQuotaCard alloc] initWithFrame:CGRectMake(pad, y, innerW, 94) accent:self.accent];
+    CPQuotaCard *quotaCard = [[CPQuotaCard alloc] initWithFrame:CGRectMake(pad, y, innerW, 126) accent:self.accent];
     [scroll addSubview:quotaCard];
-    y += 94 + 10;
+    y += 126 + 10;
 
     // ---- 2x2 quick action grid ----
     CGFloat tileGap = 10, tileW = (innerW - tileGap) * 0.5, tileH = 54;
@@ -674,7 +676,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
     CPPetGroupRow *r1 = [[CPPetGroupRow alloc] initWithTitle:@"养成 / 工具"
                                                       symbol:@"sparkles.rectangle.stack"
                                                        color:self.accent
-                                                      detail:@"档案 · 每日 · 工具"
+                                                      detail:@"档案 · 每日 · 专注"
                                                   disclosure:YES
                                                       action:@"__sub_care" value:nil showLine:YES];
     CPPetGroupRow *r2 = [[CPPetGroupRow alloc] initWithTitle:@"体型"
@@ -689,7 +691,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
     CPPetGroupRow *sSet = [[CPPetGroupRow alloc] initWithTitle:@"设置"
                                                        symbol:@"gearshape.fill"
                                                         color:UIColor.systemGrayColor
-                                                       detail:@"震动 · 贴边 · 提示词 · 话痨 · 诊断"
+                                                       detail:@"偏好 · 存档 · 诊断"
                                                    disclosure:YES
                                                        action:@"__sub_settings" value:nil showLine:NO];
     [scroll addSubview:[self groupedCardWithFrame:CGRectMake(pad, y, innerW, 44) rows:@[sSet]]];
@@ -772,6 +774,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
         if ([obj isKindOfClass:[NSString class]]) {
             UILabel *h = [[UILabel alloc] initWithFrame:CGRectMake(16, yCur + 8, w - 32, 16)];
             h.text = (NSString *)obj;
+            h.adjustsFontSizeToFitWidth=YES; h.minimumScaleFactor=.7;
             h.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
             h.textColor = UIColor.secondaryLabelColor;
             [list addSubview:h];
@@ -970,7 +973,9 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
 #pragma mark - Actions
 
 - (void)fire:(NSString *)action value:(id)value {
+    if (!self.overlay || !self.callback) return;
     CPPetMenuCallback cb = self.callback;
+    self.callback = nil;
     [self dismissAnimated:YES];
     if (cb != nil) cb(action, value);
 }
@@ -991,29 +996,56 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
 
     if ([act isEqualToString:@"__sub_feed"]) {
         [self showSubSheetTitle:@"喂点吃的" rows:@[
-            [[CPPetGroupRow alloc] initWithTitle:@"干饭" symbol:@"fork.knife" color:UIColor.systemOrangeColor detail:@"饱食 +24 · 经验 +10" disclosure:NO action:@"activity" value:@"eat" showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"干饭" symbol:@"fork.knife" color:UIColor.systemOrangeColor detail:([[CPPetProgress shared] isFeatureUnlocked:@"xp_boost" forCharacter:self.charId] ? @"饱食 +24 · 经验 +12" : @"饱食 +24 · 经验 +10") disclosure:NO action:@"activity" value:@"eat" showLine:YES],
+
             [[CPPetGroupRow alloc] initWithTitle:@"喝奶茶" symbol:@"cup.and.saucer.fill" color:UIColor.systemBrownColor detail:@"饱食 +24 · 心情 +6" disclosure:NO action:@"activity" value:@"drink" showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"吃点心" symbol:@"takeoutbag.and.cup.and.straw" color:UIColor.systemPinkColor detail:@"饱食 +24 · 心情 +6" disclosure:NO action:@"activity" value:@"snack" showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"喝水" symbol:@"drop.fill" color:UIColor.systemCyanColor detail:@"饱食 +24 · 精力 +25" disclosure:NO action:@"activity" value:@"water" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"随便来点" symbol:@"sparkles" color:self.accent detail:nil disclosure:NO action:@"activity" value:@"random_food" showLine:NO],
+            [[CPPetGroupRow alloc] initWithTitle:@"随便来点" symbol:@"sparkles" color:self.accent detail:nil disclosure:NO action:@"activity" value:@"random_food" showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"金币兑换" symbol:@"gift.fill" color:self.accent detail:[NSString stringWithFormat:@"余额 %ld",(long)[NSUserDefaults.standardUserDefaults integerForKey:@"crosspet.coins"]] disclosure:YES action:@"__shop" value:nil showLine:NO],
         ]];
         return;
     }
+    if ([act isEqualToString:@"__shop"]) {
+        [self showSubSheetTitle:@"金币兑换" rows:@[
+            [NSString stringWithFormat:@"现有 %ld 金币 · 点选后立即兑换",(long)[NSUserDefaults.standardUserDefaults integerForKey:@"crosspet.coins"]],
+            [[CPPetGroupRow alloc] initWithTitle:@"小饼干" symbol:@"circle.grid.3x3.fill" color:self.accent detail:@"5 币 · 饱食 +15" disclosure:NO action:@"redeem" value:@"biscuit" showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"快乐奶茶" symbol:@"cup.and.saucer.fill" color:self.accent detail:@"10 币 · 心情 +15" disclosure:NO action:@"redeem" value:@"tea" showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"能量罐" symbol:@"bolt.fill" color:self.accent detail:@"15 币 · 精力 +30" disclosure:NO action:@"redeem" value:@"energy" showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"幸运礼盒" symbol:@"gift.fill" color:self.accent detail:@"30 币 · 随机奖励" disclosure:NO action:@"redeem" value:@"box" showLine:NO],
+        ]]; return;
+    }
+    if ([act isEqualToString:@"__focus"]) {
+        [self showSubSheetTitle:@"专注陪伴" rows:@[
+            @"安静陪伴 · 完成后领取经验",
+            [[CPPetGroupRow alloc] initWithTitle:@"25 分钟" symbol:@"timer" color:self.accent detail:nil disclosure:NO action:@"focus" value:@25 showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"45 分钟" symbol:@"timer" color:self.accent detail:nil disclosure:NO action:@"focus" value:@45 showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"自定义" symbol:@"slider.horizontal.3" color:self.accent detail:@"1–180 分钟" disclosure:NO action:@"focus" value:@0 showLine:NO],
+        ]]; return;
+    }
     if ([act isEqualToString:@"__sub_play"]) {
+        NSInteger lv = [[CPPetProgress shared] levelForCharacter:self.charId];
         [self showSubSheetTitle:@"一起玩" rows:@[
             [[CPPetGroupRow alloc] initWithTitle:@"跳舞" symbol:@"music.note" color:UIColor.systemPinkColor detail:nil disclosure:NO action:@"activity" value:@"dance" showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"跳绳" symbol:@"bolt.horizontal.fill" color:UIColor.systemPurpleColor detail:nil disclosure:NO action:@"activity" value:@"rope" showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"打滚" symbol:@"arrow.triangle.2.circlepath" color:UIColor.systemGreenColor detail:nil disclosure:NO action:@"activity" value:@"roll" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"伸懒腰" symbol:@"arrow.up.and.down" color:UIColor.systemGreenColor detail:nil disclosure:NO action:@"activity" value:@"stretch" showLine:NO],
+            [[CPPetGroupRow alloc] initWithTitle:@"伸懒腰" symbol:@"arrow.up.and.down" color:UIColor.systemGreenColor detail:nil disclosure:NO action:@"activity" value:@"stretch" showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"放烟花" symbol:@"sparkles" color:self.accent detail:nil disclosure:NO action:@"fireworks" value:nil showLine:NO],
+            @"陪伴模式",
+            [[CPPetGroupRow alloc] initWithTitle:@"自由漫步" symbol:@"figure.walk" color:self.accent detail:(lv<5 ? @"Lv.5 解锁" : self.roamOn ? @"开" : @"关") disclosure:NO action:@"mode_follow" value:nil showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"一直跳舞" symbol:@"music.note.list" color:self.accent detail:(lv<10 ? @"Lv.10 解锁" : self.danceOn ? @"开" : @"关") disclosure:NO action:@"mode_dance" value:nil showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"晚安模式" symbol:@"moon.fill" color:self.accent detail:(self.sleepOn ? @"开" : @"关") disclosure:NO action:@"mode_sleep" value:nil showLine:NO],
         ]];
         return;
     }
     if ([act isEqualToString:@"__sub_care"]) {
         BOOL moodDone = [[CPPetExtras shared] hasCheckedInMoodToday];
+        NSDate *end=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"crosspet.focus.active"][@"end"];
+        NSInteger mins=[end isKindOfClass:NSDate.class] ? (NSInteger)ceil(end.timeIntervalSinceNow/60) : 0;
         [self showSubSheetTitle:@"养成 / 工具" rows:@[
             @"数据",
-            [[CPPetGroupRow alloc] initWithTitle:@"成长档案" symbol:@"chart.bar.fill" color:UIColor.systemIndigoColor detail:nil disclosure:NO action:@"care_profile" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"成就墙" symbol:@"trophy.fill" color:UIColor.systemYellowColor detail:nil disclosure:YES action:@"__sub_ach" value:nil showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"成长档案" symbol:@"chart.bar.fill" color:self.accent detail:@"经验 · 成就" disclosure:YES action:@"__sub_ach" value:nil showLine:YES],
+
             [[CPPetGroupRow alloc] initWithTitle:@"昨日小记" symbol:@"book.closed.fill" color:UIColor.systemBrownColor detail:@"记忆日记" disclosure:NO action:@"diary" value:nil showLine:NO],
             @"每日",
             [[CPPetGroupRow alloc] initWithTitle:@"情绪打卡" symbol:@"face.smiling" color:UIColor.systemGreenColor detail:(moodDone ? @"今日已打" : @"未打卡") disclosure:YES action:@"__sub_mood" value:nil showLine:YES],
@@ -1021,6 +1053,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
             [[CPPetGroupRow alloc] initWithTitle:@"小游戏" symbol:@"dice.fill" color:UIColor.systemOrangeColor detail:@"猜拳 · 骰子 · 硬币" disclosure:YES action:@"__sub_game" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"每日幸运签" symbol:@"calendar.badge.clock" color:UIColor.systemYellowColor detail:nil disclosure:NO action:@"fortune" value:nil showLine:NO],
             @"工具",
+            [[CPPetGroupRow alloc] initWithTitle:(mins>0 ? @"结束专注" : @"专注陪伴") symbol:@"timer" color:self.accent detail:(mins>0 ? [NSString stringWithFormat:@"剩 %ld 分钟",(long)mins] : @"25 / 45 / 自定") disclosure:mins<=0 action:(mins>0 ? @"focus_stop" : @"__focus") value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"设置昵称" symbol:@"person.crop.circle" color:self.accent detail:nil disclosure:NO action:@"nickname" value:nil showLine:NO],
         ]];
         return;
@@ -1039,9 +1072,15 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
             [[CPPetGroupRow alloc] initWithTitle:@"实时提示词建议" symbol:@"wand.and.stars" color:self.accent detail:(autoTipOn ? @"开" : @"关") disclosure:NO action:@"prompt_autotip" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"话痨程度" symbol:@"bubble.left.and.bubble.right" color:UIColor.systemTealColor detail:chNames[MAX(0, MIN(2, chLv))] disclosure:NO action:@"chatter_level" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"半透明模式" symbol:(passOn ? @"circle.lefthalf.filled" : @"circle") color:self.accent detail:(passOn ? @"开" : @"关") disclosure:NO action:@"passthrough" value:nil showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"智能避让" symbol:@"arrow.up.left.and.down.right" color:self.accent detail:([ud boolForKey:@"crosspet.avoidDisabled"] ? @"关" : @"开") disclosure:NO action:@"avoid" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"回到默认位置" symbol:@"location.fill" color:UIColor.systemBlueColor detail:nil disclosure:NO action:@"resetpos" value:nil showLine:YES],
+
             [[CPPetGroupRow alloc] initWithTitle:@"隐藏 30 分钟" symbol:@"eye.slash.fill" color:UIColor.systemRedColor detail:nil disclosure:NO action:@"hide30" value:nil showLine:YES],
+            @"本地数据",
+            [[CPPetGroupRow alloc] initWithTitle:@"导出存档" symbol:@"square.and.arrow.up" color:self.accent detail:@"JSON" disclosure:NO action:@"export_save" value:nil showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"导入存档" symbol:@"square.and.arrow.down" color:self.accent detail:@"选择文件" disclosure:NO action:@"import_save" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"关于 / 诊断" symbol:@"info.circle.fill" color:UIColor.systemGrayColor detail:nil disclosure:NO action:@"diag" value:nil showLine:NO],
+
         ]];
         return;
     }
@@ -1059,12 +1098,17 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
                                                        disclosure:NO action:@"" value:nil showLine:YES]];
         }
         [rows insertObject:[NSString stringWithFormat:@"已解锁 %ld / %lu", (long)got, (unsigned long)wall.count] atIndex:0];
-        [self showSubSheetTitle:@"成就墙" rows:rows];
+        [rows insertObject:[NSString stringWithFormat:@"金币 %ld",(long)[NSUserDefaults.standardUserDefaults integerForKey:@"crosspet.coins"]] atIndex:0];
+        NSArray *summary=[[[CPPetProgress shared] progressSummaryForCharacter:self.charId] componentsSeparatedByString:@"\n"];
+        [rows insertObjects:summary atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0,summary.count)]];
+        [self showSubSheetTitle:@"成长档案" rows:rows];
         return;
     }
     if ([act isEqualToString:@"__sub_mood"]) {
         [self showSubSheetTitle:@"今天心情怎么样？" rows:@[
+            [[CPPetExtras shared] moodTrendTextDays:7],
             [[CPPetGroupRow alloc] initWithTitle:@"😄 开心" symbol:@"sun.max.fill" color:UIColor.systemOrangeColor detail:nil disclosure:NO action:@"mood_checkin" value:@0 showLine:YES],
+
             [[CPPetGroupRow alloc] initWithTitle:@"🙂 平静" symbol:@"leaf.fill" color:UIColor.systemGreenColor detail:nil disclosure:NO action:@"mood_checkin" value:@1 showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"😮‍💨 有点累" symbol:@"zzz" color:UIColor.systemIndigoColor detail:nil disclosure:NO action:@"mood_checkin" value:@2 showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"😖 烦躁" symbol:@"bolt.fill" color:UIColor.systemRedColor detail:nil disclosure:NO action:@"mood_checkin" value:@3 showLine:YES],

@@ -15,7 +15,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (double)levelProgressForCharacter:(NSString *)charId;
 - (NSString *)stageNameForCharacter:(NSString *)charId;   // 幼崽 / 伙伴 / 侦察 / 英雄 / 传说
 - (UIColor *)stageColorForCharacter:(NSString *)charId;
-// 返回本次升到的等级数组（可一次跨多级；空数组＝没升级）
+// 返回本次升到的等级数组（可一次跨多级；空数组＝没升级）。
+// meal / quest / focus / box 由此处检查成就并发送一次 CPInteractionXP；
+// userInfo: levels, achievements（本次解锁名称数组），reward（仅委托的 XP）。
 - (NSArray<NSNumber *> *)addXP:(NSInteger)amount forCharacter:(NSString *)charId reason:(NSString *)reason;
 - (NSArray<NSNumber *> *)addSessionXPForCharacter:(NSString *)charId;  // +25（Lv.20+ 享 +15%）
 - (NSArray<NSNumber *> *)addMealXPForCharacter:(NSString *)charId;     // +10（Lv.20+ 享 +15%）

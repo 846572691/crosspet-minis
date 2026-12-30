@@ -35,15 +35,26 @@ UIColor *CPThemeColorForChar(NSString * _Nullable charId) {
     }];
 }
 
-static NSString *CPTodayKey(void) {
-    static NSDateFormatter *df = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        df = [[NSDateFormatter alloc] init];
-        df.dateFormat = @"yyyy-MM-dd";
-        df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-    });
-    return [df stringFromDate:[NSDate date]];
+// Calendar arithmetic (not 24-hour jumps) also works across DST and year changes.
+static NSString *CPDayKey(NSDate *now, NSInteger offset) {
+    NSCalendar *cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    cal.timeZone = NSTimeZone.localTimeZone;
+    NSDate *date = [cal dateByAddingUnit:NSCalendarUnitDay value:offset toDate:now options:0];
+    NSDateComponents *c = [cal components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay fromDate:date];
+    return [NSString stringWithFormat:@"%04ld-%02ld-%02ld", (long)c.year, (long)c.month, (long)c.day];
+}
+static NSString *CPTodayKey(void) { return CPDayKey(NSDate.date, 0); }
+
+// Old integer saves are valid doubles too. Only round when presenting a value.
+static double CPStat(double value, double fallback, double change) {
+    if (!isfinite(value)) value = fallback;
+    return fmax(0, fmin(100, fmax(0, fmin(100, value)) + change));
+}
+static double CPElapsedHours(double last, double now) {
+    return last > 0 && last < now ? (now - last) / 3600.0 : 0;
+}
+static BOOL CPRealNumber(id n) {
+    return [n isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)n) != CFBooleanGetTypeID();
 }
 
 static NSString *CPNowTimeKey(void) {
@@ -71,86 +82,113 @@ static NSString *CPNowTimeKey(void) {
     return [NSString stringWithFormat:@"crosspet.stat.%@.%@", c, field];
 }
 
-// 读取 + 按经过的小时数衰减/恢复
-- (NSMutableDictionary *)loadAndDecayStats:(NSString *)cid {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSString *kH = [self statKey:cid field:@"hunger"];
-    NSString *kM = [self statKey:cid field:@"mood"];
-    NSString *kE = [self statKey:cid field:@"energy"];
-    NSString *kT = [self statKey:cid field:@"ts"];
-
-    double now = [[NSDate date] timeIntervalSince1970];
-    double last = [ud doubleForKey:kT];
-    double hours = (last > 0) ? MAX(0, (now - last) / 3600.0) : 0;
-
-    NSInteger h = ([ud objectForKey:kH] != nil) ? [ud integerForKey:kH] : 82;
-    NSInteger m = ([ud objectForKey:kM] != nil) ? [ud integerForKey:kM] : 88;
-    NSInteger e = ([ud objectForKey:kE] != nil) ? [ud integerForKey:kE] : 90;
-
-    if (hours >= 0.25) {
-        h = MAX(0, MIN(100, (NSInteger)llround(h - hours * 4.0)));
-        m = MAX(0, MIN(100, (NSInteger)llround(m - hours * 2.0)));
-        e = MAX(0, MIN(100, (NSInteger)llround(e + hours * 3.0)));
-        [ud setInteger:h forKey:kH];
-        [ud setInteger:m forKey:kM];
-        [ud setInteger:e forKey:kE];
-        [ud setDouble:now forKey:kT];
-    } else if (last <= 0) {
-        [ud setDouble:now forKey:kT];
+// Settle the elapsed interval before the interaction, using the same timestamp
+// for all three values. Read-only queries do not repeatedly rewrite defaults.
+- (NSDictionary *)stats:(NSString *)cid hunger:(NSInteger)dh mood:(NSInteger)dm energy:(NSInteger)de {
+    @synchronized (self) {
+        NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+        NSString *ts = [self statKey:cid field:@"ts"];
+        double now = NSDate.date.timeIntervalSince1970;
+        id stamp = [ud objectForKey:ts];
+        double last = CPRealNumber(stamp) ? [stamp doubleValue] : 0;
+        double hours = CPElapsedHours(last, now);
+        BOOL save = dh || dm || de || !(last > 0 && last <= now);
+        NSMutableDictionary *out = [NSMutableDictionary dictionary];
+        void (^settle)(NSString *, double, double, NSInteger) = ^(NSString *field, double initial, double rate, NSInteger delta) {
+            NSString *key = [self statKey:cid field:field];
+            id old = [ud objectForKey:key];
+            double value = CPStat(CPRealNumber(old) ? [old doubleValue] : initial, initial, hours * rate);
+            value = CPStat(value, initial, delta);
+            if (save) [ud setDouble:value forKey:key];
+            out[field] = @(llround(value));
+        };
+        settle(@"hunger", 82, -4, dh);
+        settle(@"mood",   88, -2, dm);
+        settle(@"energy", 90,  3, de);
+        if (save) [ud setDouble:now forKey:ts];
+        return out;
     }
-    return [@{@"hunger": @(h), @"mood": @(m), @"energy": @(e)} mutableCopy];
 }
 
-- (void)saveStats:(NSDictionary *)st forCharacter:(NSString *)cid {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    [ud setInteger:[st[@"hunger"] integerValue] forKey:[self statKey:cid field:@"hunger"]];
-    [ud setInteger:[st[@"mood"] integerValue] forKey:[self statKey:cid field:@"mood"]];
-    [ud setInteger:[st[@"energy"] integerValue] forKey:[self statKey:cid field:@"energy"]];
-    [ud setDouble:[[NSDate date] timeIntervalSince1970] forKey:[self statKey:cid field:@"ts"]];
-}
-
+- (NSDictionary *)loadAndDecayStats:(NSString *)cid { return [self stats:cid hunger:0 mood:0 energy:0]; }
 - (NSInteger)hungerForCharacter:(NSString *)cid { return [[self loadAndDecayStats:cid][@"hunger"] integerValue]; }
 - (NSInteger)moodForCharacter:(NSString *)cid   { return [[self loadAndDecayStats:cid][@"mood"] integerValue]; }
 - (NSInteger)energyForCharacter:(NSString *)cid { return [[self loadAndDecayStats:cid][@"energy"] integerValue]; }
 
 - (void)applyFeedForCharacter:(NSString *)cid {
-    NSMutableDictionary *st = [self loadAndDecayStats:cid];
-    st[@"hunger"] = @(MIN(100, [st[@"hunger"] integerValue] + 24));
-    st[@"mood"]   = @(MIN(100, [st[@"mood"] integerValue] + 6));
-    [self saveStats:st forCharacter:cid];
+    [self stats:cid hunger:24 mood:6 energy:0];
     [self recordQuestProgress:@"feed" delta:1 forCharacter:cid];
     [self recordEvent:@"喂了点吃的" forCharacter:cid];
     [self recordDiaryEvent:@"被投喂了一顿" forCharacter:cid];
 }
 
 - (void)applyPlayForCharacter:(NSString *)cid {
-    NSMutableDictionary *st = [self loadAndDecayStats:cid];
-    st[@"mood"]   = @(MIN(100, [st[@"mood"] integerValue] + 16));
-    st[@"energy"] = @(MAX(0,   [st[@"energy"] integerValue] - 10));
-    [self saveStats:st forCharacter:cid];
+    [self stats:cid hunger:0 mood:16 energy:-10];
     [self recordQuestProgress:@"play" delta:1 forCharacter:cid];
     [self recordEvent:@"一起玩了一会儿" forCharacter:cid];
     [self recordDiaryEvent:@"陪你玩了动作/小游戏" forCharacter:cid];
 }
 
 - (void)applyPatForCharacter:(NSString *)cid {
-    NSMutableDictionary *st = [self loadAndDecayStats:cid];
-    st[@"mood"] = @(MIN(100, [st[@"mood"] integerValue] + 6));
-    [self saveStats:st forCharacter:cid];
+    [self stats:cid hunger:0 mood:6 energy:0];
     [self recordQuestProgress:@"pat" delta:1 forCharacter:cid];
     [self recordEvent:@"被摸了头" forCharacter:cid];
 }
 
 - (void)applyRestForCharacter:(NSString *)cid {
-    NSMutableDictionary *st = [self loadAndDecayStats:cid];
-    st[@"energy"] = @(MIN(100, [st[@"energy"] integerValue] + 25));
-    [self saveStats:st forCharacter:cid];
+    [self stats:cid hunger:0 mood:0 energy:25];
     [self recordEvent:@"去打了个盹" forCharacter:cid];
 }
 
 - (NSString *)statusSummaryForCharacter:(NSString *)cid {
     NSDictionary *st = [self loadAndDecayStats:cid];
     return [NSString stringWithFormat:@"饱食 %@ · 心情 %@ · 精力 %@", st[@"hunger"], st[@"mood"], st[@"energy"]];
+}
+
+// Shop effects are not meals, quest actions or physical interactions. The box
+// always grants XP, even when all three care stats are already at the cap.
+- (NSString *)redeemItem:(NSString *)item forCharacter:(NSString *)cid {
+    if (!item.length || !cid.length) return @"请重新选择桌宠和物品。";
+    NSArray *items = @[@"biscuit", @"tea", @"energy", @"box"];
+    NSUInteger index = [items indexOfObject:item];
+    if (index == NSNotFound) return @"没有这件物品。";
+    NSString *name = @[@"小饼干", @"快乐奶茶", @"能量罐", @"幸运礼盒"][index];
+    NSInteger cost = [@[@5, @10, @15, @30][index] integerValue];
+    @synchronized (self) {
+        NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+        NSNumber *balance = [ud objectForKey:@"crosspet.coins"] ?: @0;
+        if (!CPRealNumber(balance) || balance.integerValue < 0 ||
+            ![balance isEqualToNumber:@(balance.integerValue)]) return @"金币记录异常，未扣费。";
+        if (balance.integerValue < cost) {
+            return [NSString stringWithFormat:@"金币不足，还差 %ld 枚。", (long)(cost - balance.integerValue)];
+        }
+        NSDictionary *before = [self loadAndDecayStats:cid];
+        NSString *field = @[@"hunger", @"mood", @"energy", @"xp"][index];
+        BOOL box = index == 3;
+        if (!box && [before[field] integerValue] >= 100) return @"这项状态已满，金币留着下次用吧！";
+        NSInteger xp = box ? (30 + 10 * arc4random_uniform(5)) : 0;
+        NSInteger oldXP = box ? [[CPPetProgress shared] xpForCharacter:cid] : 0;
+        if (box && (oldXP < 0 || oldXP > NSIntegerMax - xp)) return @"经验已满或异常，未扣费。";
+        NSInteger left = balance.integerValue - cost;
+        [ud setInteger:left forKey:@"crosspet.coins"];
+        NSString *effect;
+        if (box) {
+            [[CPPetProgress shared] addXP:xp forCharacter:cid reason:@"box"];
+            if ([[CPPetProgress shared] xpForCharacter:cid] == oldXP) {
+                [ud setInteger:balance.integerValue forKey:@"crosspet.coins"];
+                return @"成长记录异常，金币已退还。";
+            }
+            effect = [NSString stringWithFormat:@"+%ld XP", (long)xp];
+        } else {
+            NSDictionary *after = [self stats:cid hunger:index == 0 ? 15 : 0
+                                         mood:index == 1 ? 15 : 0 energy:index == 2 ? 30 : 0];
+            effect = [NSString stringWithFormat:@"%@ +%ld", @[@"饱食", @"心情", @"精力"][index],
+                      (long)([after[field] integerValue] - [before[field] integerValue])];
+        }
+        NSString *entry = [NSString stringWithFormat:@"兑换%@ · %@", name, effect];
+        [self recordDiaryEvent:entry forCharacter:cid];
+        return [NSString stringWithFormat:@"%@\n花费 %ld 金币，剩 %ld 枚", entry, (long)cost, (long)left];
+    }
 }
 
 #pragma mark - 短期共同记忆（借鉴 mochi-llm-pet，按角色独立）
@@ -197,13 +235,13 @@ static NSString *CPNowTimeKey(void) {
 
 - (void)rolloverDiaryForCharacter:(NSString *)cid {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSString *today = CPTodayKey();
+    NSDate *now = NSDate.date;
+    NSString *today = CPDayKey(now, 0);
     NSString *savedDay = [ud stringForKey:[self diaryDayKey:cid]];
     if (![savedDay isEqualToString:today]) {
-        NSArray *oldToday = [ud arrayForKey:[self diaryTodayKey:cid]];
-        if (oldToday.count > 0) {
-            [ud setObject:oldToday forKey:[self diaryYdayKey:cid]];
-        }
+        NSArray *oldToday = [savedDay isEqualToString:CPDayKey(now, -1)]
+            ? [ud arrayForKey:[self diaryTodayKey:cid]] : nil;
+        [ud setObject:oldToday ?: @[] forKey:[self diaryYdayKey:cid]];
         [ud setObject:@[] forKey:[self diaryTodayKey:cid]];
         [ud setObject:today forKey:[self diaryDayKey:cid]];
     }
@@ -245,17 +283,47 @@ static NSString *CPNowTimeKey(void) {
 
 static NSString * const kMoodLogKey = @"crosspet.mood.history";
 
-- (BOOL)hasCheckedInMoodToday {
-    NSArray *arr = [[NSUserDefaults standardUserDefaults] arrayForKey:kMoodLogKey];
-    NSString *today = CPTodayKey();
-    for (NSDictionary *d in arr) {
-        if ([d[@"day"] isEqualToString:today]) return YES;
+static NSArray *CPMoodIcons(void) { return @[@"😄", @"🙂", @"😮‍💨", @"😖", @"😔"]; }
+
+// Preserve the legacy record shape. Rebuild the seven calendar slots instead
+// of using the last seven check-ins. For duplicates the newest valid log wins.
+- (NSArray *)moodHistoryAt:(NSDate *)now days:(NSInteger)days {
+    NSArray *hist = [NSUserDefaults.standardUserDefaults arrayForKey:kMoodLogKey];
+    NSMutableArray *slots = [NSMutableArray array];
+    for (NSInteger i = 1 - MAX(1, MIN(7, days)); i <= 0; ++i) {
+        NSString *day = CPDayKey(now, i);
+        NSDictionary *match = nil;
+        for (NSDictionary *d in hist.reverseObjectEnumerator) {
+            if (![d isKindOfClass:NSDictionary.class] || ![day isEqual:d[@"day"]]) continue;
+            NSNumber *level = d[@"level"];
+            if (CPRealNumber(level) && [@[@0, @1, @2, @3, @4] containsObject:level]) {
+                match = d;
+                break;
+            }
+        }
+        [slots addObject:match ?: @{}];
     }
-    return NO;
+    return slots;
+}
+
+- (BOOL)hasCheckedInMoodToday {
+    return [self moodHistoryAt:NSDate.date days:1].lastObject[@"level"] != nil;
+}
+
+- (NSString *)moodTrendTextDays:(NSInteger)days {
+    NSArray *slots = [self moodHistoryAt:NSDate.date days:days];
+    NSArray *icons = CPMoodIcons();
+    NSMutableArray *marks = [NSMutableArray array];
+    for (NSDictionary *slot in slots) {
+        NSNumber *level = slot[@"level"];
+        [marks addObject:level ? icons[level.integerValue] : @"·"];
+    }
+    return [NSString stringWithFormat:@"近 %lu 天  %@  今天", (unsigned long)slots.count,
+            [marks componentsJoinedByString:@" "]];
 }
 
 - (NSString *)recordMoodCheckIn:(CPPetMoodLevel)level forCharacter:(NSString *)cid {
-    NSArray *emojis = @[@"😄", @"🙂", @"😮‍💨", @"😖", @"😔"];
+    NSArray *emojis = CPMoodIcons();
     NSArray *labels = @[@"开心", @"平静", @"有点累", @"烦躁", @"低落"];
     NSArray *replies = @[
         @"今天状态真棒！保持这份好心情，需要帮忙随时叫我～",
@@ -265,16 +333,14 @@ static NSString * const kMoodLogKey = @"crosspet.mood.history";
         @"抱抱你，不用强迫自己立刻开心，我就在角落陪着你。"
     ];
     NSInteger idx = MAX(0, MIN(4, level));
-    NSString *today = CPTodayKey();
-
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSMutableArray *hist = [[ud arrayForKey:kMoodLogKey] mutableCopy] ?: [NSMutableArray array];
+    NSDate *now = NSDate.date;
+    NSString *today = CPDayKey(now, 0);
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
     NSMutableArray *kept = [NSMutableArray array];
-    for (NSDictionary *d in hist) {
-        if (![d[@"day"] isEqualToString:today]) [kept addObject:d];
+    for (NSDictionary *d in [self moodHistoryAt:now days:7]) {
+        if (d.count && ![d[@"day"] isEqual:today]) [kept addObject:d];
     }
     [kept addObject:@{@"day": today, @"emoji": emojis[idx], @"label": labels[idx], @"level": @(idx)}];
-    if (kept.count > 14) [kept removeObjectsInRange:NSMakeRange(0, kept.count - 14)];
     [ud setObject:[kept copy] forKey:kMoodLogKey];
 
     // A mood log is not a physical head pat.

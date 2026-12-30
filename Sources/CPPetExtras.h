@@ -31,6 +31,8 @@ typedef NS_ENUM(NSInteger, CPPetMoodLevel) {
 - (void)applyPatForCharacter:(NSString *)cid;
 - (void)applyRestForCharacter:(NSString *)cid;
 - (NSString *)statusSummaryForCharacter:(NSString *)cid;
+// biscuit / tea / energy / box；返回可直接展示的结果，内含扣费和日记逻辑。
+- (NSString *)redeemItem:(NSString *)item forCharacter:(NSString *)cid;
 
 #pragma mark - 短期共同记忆（借鉴 mochi-llm-pet，按角色独立）
 - (void)recordEvent:(NSString *)event forCharacter:(NSString *)cid;
@@ -43,6 +45,8 @@ typedef NS_ENUM(NSInteger, CPPetMoodLevel) {
 
 #pragma mark - 情绪打卡（7 天记录）
 - (BOOL)hasCheckedInMoodToday;
+// 最近 1–7 个本地自然日，从左到右，最右为今天，空白日用 · 表示。
+- (NSString *)moodTrendTextDays:(NSInteger)days;
 - (NSString *)recordMoodCheckIn:(CPPetMoodLevel)level forCharacter:(NSString *)cid;
 
 #pragma mark - 每日 3 个小委托
