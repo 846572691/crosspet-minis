@@ -262,7 +262,7 @@ static NSDictionary *QLocalRow(NSString *inst,NSString *scope,CPQuotaUsage usage
     if(used>limit)note=partial?@"部分 · 已超预算":@"已超预算";
     NSString *value=partial?(month.count?[@"≥" stringByAppendingString:QText(used,NO)]:@"—"):QText(used,NO);
     NSString *remain=isfinite(left)&&partial?[@"≤" stringByAppendingString:QText(left,NO)]:QText(left,NO);
-    NSString *title=account?@"本机月预算 · Token":[scope stringByAppendingString:@" · 本月 Token"];
+    NSString *title=account?@"本月用量":[scope stringByAppendingString:@"用量"];
     NSMutableDictionary *row=[@{@"title":title,@"note":note,@"editable":@(account),@"local":@YES,@"scope":scope,
         @"values":@[QText(limit,NO),value,remain],@"ratio":@(partial||!isfinite(limit)?-1:fmin(1,used/limit))} mutableCopy];
     if(account){
@@ -282,9 +282,9 @@ static NSDictionary *QLocalRow(NSString *inst,NSString *scope,CPQuotaUsage usage
     }
     row[@"trend"]=trend;row[@"peak"]=@(peak);
     CPUsage today=usage.days[6];
-    NSString *text=today.count?[NSString stringWithFormat:@"今日 %@ Token · %lu 条%@",trend.lastObject[@"value"],today.count,today.partial||!ready?@"（部分）":@""]:
-        (!ready?@"今日暂不可读":today.partial?@"今日未返回用量":@"今日暂无记录");
-    row[@"today"]=[NSString stringWithFormat:@"%@七日 · %@ · — 无数据",scope,text];
+    NSString *text=today.count?[NSString stringWithFormat:@"今日 %@ · %lu 条%@",trend.lastObject[@"value"],today.count,today.partial||!ready?@"（部分）":@""]:
+        (!ready?@"今日暂不可读":today.partial?@"今日未返回用量":@"今日无记录");
+    row[@"today"]=text;
     return row;
 }
 static NSArray *QLocal(NSString *inst,NSString *sid,BOOL card){
@@ -360,10 +360,9 @@ void CPQuotaStart(void){
     });
 }
 @implementation CPQuotaCard {
-    UILabel *_head,*_hint,*_daily;
-    NSArray<UILabel *> *_digits;
+    UILabel *_head,*_hint,*_daily,*_used,*_remain;
     NSArray<UIView *> *_bars;
-    NSArray<UILabel *> *_dates,*_values;
+    NSArray<UILabel *> *_dates;
     UIProgressView *_meter;
     UIButton *_edit;
     NSArray *_rows,*_scope;
@@ -380,33 +379,28 @@ void CPQuotaStart(void){
     if(!(self=[super initWithFrame:frame]))return nil;
     self.tintColor=color;self.backgroundColor=[color colorWithAlphaComponent:.065];self.layer.cornerRadius=15;
     CGFloat w=frame.size.width;
-    _head=[self label:CGRectMake(12,3,w-166,18) size:12];_head.text=@"额度用量";
-    _hint=[self label:CGRectMake(w-151,3,97,18) size:11];_hint.textAlignment=NSTextAlignmentRight;
-    NSMutableArray *nums=[NSMutableArray array];
-    for(int i=0;i<3;i++){
-        CGFloat cell=(w-20)/3;CGRect r=CGRectMake(10+cell*i,21,cell-3,14);
-        UILabel *caption=[self label:r size:11];caption.text=(@[@"总额度",@"已用额度",@"剩余额度"])[i];caption.textAlignment=NSTextAlignmentCenter;
-        UILabel *n=[self label:CGRectMake(r.origin.x,35,r.size.width,20) size:15];
-        n.font=[UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold];n.textColor=UIColor.labelColor;
-        n.textAlignment=NSTextAlignmentCenter;n.text=@"—";[nums addObject:n];
-    }
-    _digits=nums;
+    _head=[self label:CGRectMake(12,6,w-72,18) size:12.5];
+    _head.font=[UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];_head.textColor=UIColor.labelColor;_head.text=@"用量";
+    UILabel *caption=[self label:CGRectMake(12,25,90,13) size:10];caption.text=@"已用";
+    _used=[self label:CGRectMake(12,36,w*.54,27) size:21];
+    _used.font=[UIFont monospacedDigitSystemFontOfSize:21 weight:UIFontWeightSemibold];_used.textColor=UIColor.labelColor;_used.text=@"—";
+    _remain=[self label:CGRectMake(w*.54,38,w*.46-12,21) size:12];_remain.textAlignment=NSTextAlignmentRight;
     _meter=[[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    _meter.frame=CGRectMake(14,58,w-28,3);_meter.hidden=YES;[self addSubview:_meter];
-    _daily=[self label:CGRectMake(10,63,w-20,16) size:11];_daily.textAlignment=NSTextAlignmentCenter;
-    NSMutableArray *dates=[NSMutableArray array],*values=[NSMutableArray array],*bars=[NSMutableArray array];
+    _meter.frame=CGRectMake(14,62,w-28,3);_meter.hidden=YES;[self addSubview:_meter];
+    _hint=[self label:CGRectMake(12,66,w*.55-16,16) size:11];_hint.textAlignment=NSTextAlignmentLeft;
+    _daily=[self label:CGRectMake(12+w*.55-4,66,w-24-(w*.55-4),16) size:11];_daily.textAlignment=NSTextAlignmentRight;
+    NSMutableArray *dates=[NSMutableArray array],*bars=[NSMutableArray array];
     for(int i=0;i<7;i++){
         CGFloat cell=(w-20)/7,x=10+i*cell;
-        UILabel *date=[self label:CGRectMake(x,107,cell,14) size:10];date.textAlignment=NSTextAlignmentCenter;
-        UILabel *value=[self label:CGRectMake(x+1,79,cell-2,13) size:10];value.textAlignment=NSTextAlignmentCenter;
-        UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(x+cell*.21,106,cell*.58,0)];bar.layer.cornerRadius=2;[self addSubview:bar];
-        [dates addObject:date];[values addObject:value];[bars addObject:bar];
+        UILabel *date=[self label:CGRectMake(x,101,cell,14) size:9.5];date.textAlignment=NSTextAlignmentCenter;
+        UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(x+cell*.24,101,cell*.52,0)];bar.layer.cornerRadius=2;[self addSubview:bar];
+        [dates addObject:date];[bars addObject:bar];
     }
-    _dates=dates;_values=values;_bars=bars;
-    UIButton *cycle=[UIButton buttonWithType:UIButtonTypeCustom];cycle.frame=CGRectMake(0,0,w-54,63);
+    _dates=dates;_bars=bars;
+    UIButton *cycle=[UIButton buttonWithType:UIButtonTypeCustom];cycle.frame=CGRectMake(0,0,w-58,60);
     cycle.accessibilityLabel=@"切换额度周期或查看本机预算";[cycle addTarget:self action:@selector(next) forControlEvents:UIControlEventTouchUpInside];[self addSubview:cycle];
-    _edit=[UIButton buttonWithType:UIButtonTypeSystem];_edit.frame=CGRectMake(w-54,0,54,44);
-    _edit.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];_edit.contentEdgeInsets=UIEdgeInsetsMake(0,0,18,0);
+    _edit=[UIButton buttonWithType:UIButtonTypeSystem];_edit.frame=CGRectMake(w-58,1,54,40);
+    _edit.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];_edit.contentEdgeInsets=UIEdgeInsetsMake(0,0,10,0);
     [_edit addTarget:self action:@selector(editBudget) forControlEvents:UIControlEventTouchUpInside];[self addSubview:_edit];
     return self;
 }
@@ -439,26 +433,34 @@ void CPQuotaStart(void){
 }
 - (void)render {
     NSDictionary *row=_rows.count?_rows[_index]:nil;
-    _head.text=row?row[@"title"]:@"正在读取额度…";_hint.text=row[@"note"];
+    _head.text=row?row[@"title"]:@"正在读取用量…";
+    if(_rows.count>1)_head.text=[NSString stringWithFormat:@"%@  %lu/%lu",_head.text,(unsigned long)_index+1,(unsigned long)_rows.count];
+    NSString *note=row?row[@"note"]:@"";
+    NSString *total=row?row[@"values"][0]:@"";
+    NSString *left=row?row[@"values"][2]:@"";
+    _used.text=row?row[@"values"][1]:@"—";
+    if(!left.length||[left isEqualToString:@"—"])_remain.text=@"未设预算";
+    else if([left isEqualToString:@"不限"])_remain.text=@"不限";
+    else _remain.text=[@"剩余 " stringByAppendingString:left];
+    _hint.text=note;
+    if(note.length&&total.length&&![total isEqualToString:@"—"]&&![total isEqualToString:@"不限"])
+        _hint.text=[NSString stringWithFormat:@"%@ · 总额 %@",note,total];
     BOOL can=[row[@"editable"] boolValue];_edit.enabled=can||_rows.count>1;
     [_edit setTitle:can?@"预算":(_rows.count>1?@"切换":@"") forState:UIControlStateNormal];
-    if(_rows.count>1)_head.text=[NSString stringWithFormat:@"%@ %lu/%lu ›",_head.text,(unsigned long)_index+1,(unsigned long)_rows.count];
-    for(int i=0;i<3;i++)_digits[i].text=row?row[@"values"][i]:@"—";
     double ratio=[row[@"ratio"] doubleValue];_meter.hidden=!row||ratio<0;
     int level=[row[@"level"] intValue];
     _meter.progressTintColor=level==95?UIColor.systemRedColor:(level==80?UIColor.systemOrangeColor:self.tintColor);
-    _meter.progress=MAX(0,ratio);_digits[2].textColor=_meter.progressTintColor;
+    _meter.progress=MAX(0,ratio);
     _hint.textColor=level?_meter.progressTintColor:UIColor.secondaryLabelColor;
-    if(level)_hint.text=[NSString stringWithFormat:@"%d%% · %@",level,_hint.text];
+    if(level&&note.length)_hint.text=[NSString stringWithFormat:@"%d%% · %@",level,_hint.text];
     NSDictionary *local=row;
     if(!local[@"local"])for(NSDictionary *item in _rows)if(item[@"local"]){local=item;break;}
     _daily.text=local[@"today"];double peak=[local[@"peak"] doubleValue];
     for(int i=0;i<7;i++){
-        NSDictionary *day=local[@"trend"][i];_dates[i].text=day[@"date"];_values[i].text=day[@"value"];
-        _values[i].textColor=[day[@"known"] boolValue]?UIColor.labelColor:UIColor.tertiaryLabelColor;
-        UIView *bar=_bars[i];bar.backgroundColor=[self.tintColor colorWithAlphaComponent:i==6?1:.55];
-        CGFloat h=peak>0?14*[day[@"n"] doubleValue]/peak:0;
-        if(h>0)h=MAX(h,2);CGRect rect=bar.frame;rect.origin.y=106-h;rect.size.height=h;bar.frame=rect;
+        NSDictionary *day=local[@"trend"][i];_dates[i].text=day[@"date"];
+        UIView *bar=_bars[i];bar.backgroundColor=[self.tintColor colorWithAlphaComponent:i==6?1:.48];
+        CGFloat h=peak>0?15*[day[@"n"] doubleValue]/peak:0;
+        if(h>0)h=MAX(h,2);CGRect rect=bar.frame;rect.origin.y=101-h;rect.size.height=h;bar.frame=rect;
     }
 }
 - (void)next {if(_rows.count>1){_index=(_index+1)%_rows.count;[self render];}else [self reload];}
