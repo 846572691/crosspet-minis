@@ -504,7 +504,8 @@ static NSString *CPSignature(id obj) {
     if (entry == nil) return;
 
     CPPetModelInfo *info = [self infoFromEntry:entry sessionId:sid source:source];
-    BOOL changedModel = ![info isSameSelectionAs:_current];
+    BOOL changedSession = ![(info.sessionId ?: @"") isEqual:(_current.sessionId ?: @"")];
+    BOOL changedModel = changedSession || ![info isSameSelectionAs:_current];
     self.current = info;
     if (changedModel) {
         NSLog(@"[CrossPetMinis] active model → %@", info);

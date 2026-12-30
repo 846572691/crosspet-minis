@@ -150,11 +150,7 @@
     if ([feature isEqualToString:@"roam"]) return 5;
     if ([feature isEqualToString:@"dice"]) return 5;
     if ([feature isEqualToString:@"dance"]) return 10;
-    if ([feature isEqualToString:@"shield"]) return 10;
-    if ([feature isEqualToString:@"sleep_guard"]) return 20;
-    if ([feature isEqualToString:@"diary"]) return 20;
     if ([feature isEqualToString:@"xp_boost"]) return 20;
-    if ([feature isEqualToString:@"legend"]) return 35;
     return 1;
 }
 
@@ -171,9 +167,9 @@
     for (NSNumber *lvNum in newLevels) {
         NSInteger lv = lvNum.integerValue;
         if (lv == 5)  [unlocks addObject:@"主题光环 · 自由漫步 · 投骰子"];
-        if (lv == 10) [unlocks addObject:@"星点光环 · 一直跳舞 · 连戳护盾"];
-        if (lv == 20) [unlocks addObject:@"双层光晕 · 昨日小记 · 经验+15%"];
-        if (lv == 35) [unlocks addObject:@"传说渐变环 · 全部专属羁绊"];
+        if (lv == 10) [unlocks addObject:@"星点光环 · 一直跳舞"];
+        if (lv == 20) [unlocks addObject:@"双层光晕 · 对话和投喂经验加成"];
+        if (lv == 35) [unlocks addObject:@"金色传说环"];
     }
     NSMutableString *msg = [NSMutableString stringWithFormat:@"升级到 Lv.%ld %@！",
                             (long)newLv, [self stageNameForCharacter:cid]];
@@ -214,6 +210,11 @@
     }
     [self setNum:inLevel suffix:@"xpInLevel" forCharacter:cid];
     [self setNum:level suffix:@"level" forCharacter:cid];
+    if ([reason isEqual:@"meal"] || [reason isEqual:@"quest"]) {
+        NSArray *fresh = [self checkAchievementsForCharacter:cid];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"CPInteractionXP" object:cid
+            userInfo:@{@"levels":levels, @"reward":@([reason isEqual:@"quest"] ? amount : 0), @"achievements":fresh}];
+    }
     return levels;
 }
 - (NSArray<NSNumber *> *)addSessionXPForCharacter:(NSString *)cid {
@@ -320,6 +321,7 @@
         d = [d dateByAddingTimeInterval:-86400];
     }
     [self setNum:streak suffix:@"waterStreak" forCharacter:cid];
+    [self checkAchievementsForCharacter:cid];
 }
 - (NSInteger)waterStreakForCharacter:(NSString *)cid { return [self num:@"waterStreak" forCharacter:cid]; }
 

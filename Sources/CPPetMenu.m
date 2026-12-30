@@ -611,17 +611,17 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
     y += 112;
 
     // ---- 额度用量卡片（原生快照 + 本机月度 Token 预算） ----
-    CPQuotaCard *quotaCard = [[CPQuotaCard alloc] initWithFrame:CGRectMake(pad, y, innerW, 76) accent:self.accent];
+    CPQuotaCard *quotaCard = [[CPQuotaCard alloc] initWithFrame:CGRectMake(pad, y, innerW, 94) accent:self.accent];
     [scroll addSubview:quotaCard];
-    y += 76 + 10;
+    y += 94 + 10;
 
     // ---- 2x2 quick action grid ----
     CGFloat tileGap = 10, tileW = (innerW - tileGap) * 0.5, tileH = 54;
     NSArray<NSDictionary *> *tiles = @[
         @{@"t": @"投喂",   @"s": (hungry ? @"快饿扁了" : @"干饭 · 奶茶 · 点心"), @"i": @"fork.knife", @"c": UIColor.systemOrangeColor, @"a": @"__sub_feed"},
-        @{@"t": @"玩耍",   @"s": @"跳舞 · 跳绳 · 打滚",           @"i": @"gamecontroller.fill", @"c": UIColor.systemPurpleColor, @"a": @"__sub_play"},
-        @{@"t": @"聊两句", @"s": @"让 TA 用当前模型说一句",       @"i": @"bubble.left.fill",    @"c": UIColor.systemTealColor,   @"a": @"ai_say"},
-        @{@"t": @"换装",   @"s": @"13 套皮肤随便换",             @"i": @"tshirt.fill",         @"c": UIColor.systemPinkColor,   @"a": @"__sub_skin"},
+        @{@"t": @"玩耍",   @"s": @"双指横划接球",           @"i": @"gamecontroller.fill", @"c": UIColor.systemPurpleColor, @"a": @"__sub_play"},
+        @{@"t": @"聊两句", @"s": @"让当前模型说一句",       @"i": @"bubble.left.fill",    @"c": UIColor.systemTealColor,   @"a": @"ai_say"},
+        @{@"t": @"换装",   @"s": @"查看当前角色皮肤",             @"i": @"tshirt.fill",         @"c": UIColor.systemPinkColor,   @"a": @"__sub_skin"},
     ];
     for (NSInteger i = 0; i < (NSInteger)tiles.count; i++) {
         NSDictionary *d = tiles[i];
@@ -682,7 +682,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
                                                        color:UIColor.systemIndigoColor
                                                       detail:self.sizeText
                                                   disclosure:YES
-                                                      action:@"__sub_size" value:nil showLine:YES];
+                                                      action:@"__sub_size" value:nil showLine:NO];
     [scroll addSubview:[self groupedCardWithFrame:CGRectMake(pad, y, innerW, 88) rows:@[r1, r2]]];
     y += 88 + 10;
 

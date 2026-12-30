@@ -2,6 +2,7 @@
 // States: idle (random fidgets) / listening (user typing → peek poses) /
 // working (AI running → work poses) / sleeping; quadruple-tap cycles the size.
 #import "CPPet.h"
+#import "CPRules.h"
 #import "CPPetMenu.h"
 #import "CPPetBubble.h"
 #import "CPPetProgress.h"
@@ -18,7 +19,7 @@ static NSString * const kManualCharKey = @"crosspet.manualChar";
 static NSString * const kInsanePoseKey = @"crosspet.lastPose";
 static NSString * const kLastFedKey = @"crosspet.lastFed";
 static NSString * const kHapticsKey = @"crosspet.haptics";
-static NSString * const kPetVersion = @"1.29.0";
+static NSString * const kPetVersion = @"1.30.0";
 static NSString * const kDockEdgeKey = @"crosspet.dockEdge";     // left / right / top / bottom
 static NSString * const kDockAutoKey = @"crosspet.dockAuto";     // 自动贴附默认开
 static const CGFloat kDockThreshold = 46.0;                      // 拖松手离边缘多少点以内就吸附
@@ -128,6 +129,13 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     CGFloat _patCircleAccum;
     NSTimeInterval _nextRoam;
     BOOL _roaming;
+    NSString *_pendingRewardPet;
+    NSInteger _pendingXP;
+    NSMutableArray *_pendingLevels;
+    UIView *_catchBall;
+    CFTimeInterval _twoFingerStart;
+    BOOL _circleDone;
+    CGFloat _maxSwipeY;
     NSInteger _tapCombo;
     NSTimeInterval _lastComboTs;
     UIView *_shadowView;
@@ -189,6 +197,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     if (!_bootstrapDone) {
         _bootstrapDone = YES;
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self selector:@selector(interactionXP:) name:@"CPInteractionXP" object:nil];
         [nc addObserver:self selector:@selector(onModelChanged:) name:CPModelDidChangeNotification object:nil];
         [nc addObserver:self selector:@selector(onBusy:) name:CPModelBusyNotification object:nil];
         [nc addObserver:self selector:@selector(onLoopEnded:) name:CPModelLoopEndedNotification object:nil];
@@ -248,7 +257,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         typeof(self) s = weakSelf;
         if (s == nil) return;
-        [s showBubble:[NSString stringWithFormat:@"已更新 v%@：长按我 →「养成 / 工具」有新东西～", kPetVersion] duration:4.5];
+        [s showBubble:[NSString stringWithFormat:@"已更新 v%@：双指在我身上横划，来接球～", kPetVersion] duration:4.5];
         [s showLevelBadgeTemporarily];
     });
 }
@@ -729,6 +738,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 }
 
 - (void)onModelChanged:(NSNotification *)n {
+    [self cancelCatch];
     CPPetModelInfo *info = [n.object isKindOfClass:[CPPetModelInfo class]] ? n.object : nil;
     if (info == nil) return;
     CPPetModelInfo *prev = self.currentModel;
@@ -926,6 +936,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 #pragma mark - Gestures
 
 - (void)onPetTap:(UITapGestureRecognizer *)g {
+    [self cancelCatch];
     _lastInteraction = CFAbsoluteTimeGetCurrent();
     if (_dockPeeked) { [self peekOut]; return; }      // 贴着边探头时：点一下探出来
     if (_state == CPPetStateSleeping) { _sleepMode = NO; [self wakeUp]; return; }
@@ -981,6 +992,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     if (host == nil) return;
     CGPoint p = [g locationInView:host];
     if (g.state == UIGestureRecognizerStateBegan) {
+        [self cancelCatch];
         [self cancelRoamIfNeeded];
         if ([self isDocked]) {
             [self clearDockRestoringVisible];
@@ -1011,7 +1023,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
         CGPoint v = [g velocityInView:host];
         [self savePosition];
-        if (hypot(v.x, v.y) > 380) {
+        if (g.state == UIGestureRecognizerStateEnded && hypot(v.x, v.y) > 380) {
             [self glideWithVelocity:v];   // throw → short glide + squash on landing
         } else {
             [self settleDragTransform];
@@ -1375,7 +1387,36 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 
 #pragma mark - Pat reactions (streak → puffed → sulk → forgive)
 
+// Meal XP and the daily bonus can cross a level in the same gesture.
+- (void)interactionXP:(NSNotification *)n {
+    if (![n.object isEqual:[self charIdForInfo:self.currentModel]]) return;
+    [self refreshLevelBadge];
+    if (!_pendingRewardPet || ![_pendingRewardPet isEqual:n.object]) {
+        _pendingRewardPet = [n.object copy];
+        _pendingLevels = [NSMutableArray array];
+        _pendingXP = 0;
+    }
+    _pendingXP += [n.userInfo[@"reward"] integerValue];
+    [_pendingLevels addObjectsFromArray:n.userInfo[@"levels"]];
+    if (!_pendingXP && !_pendingLevels.count) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showInteractionReward) object:nil];
+    [self performSelector:@selector(showInteractionReward) withObject:nil afterDelay:0.5];
+}
+- (void)showInteractionReward {
+    NSString *cid = _pendingRewardPet;
+    _pendingRewardPet = nil;
+    if (![cid isEqual:[self charIdForInfo:self.currentModel]] || _window.hidden || _menuPresented) return;
+    NSMutableArray *lines = [NSMutableArray array];
+    if (_pendingXP) [lines addObject:[NSString stringWithFormat:@"委托完成 +%ld XP",(long)_pendingXP]];
+    if (_pendingLevels.count) {
+        [self showLevelBadgeTemporarily];
+        [lines addObject:[[CPPetProgress shared] levelUpRewardTextForLevels:_pendingLevels character:cid]];
+    }
+    if (lines.count) [self showBubble:[lines componentsJoinedByString:@"\n"] duration:3 force:YES];
+}
+
 - (void)doPat {
+    [[CPPetExtras shared] applyPatForCharacter:[self charIdForInfo:self.currentModel]];
     if ([self maybeGreetByTimeOfDay]) return;          // first pat in a new time slot: say hello first
     NSTimeInterval now = CFAbsoluteTimeGetCurrent();
     if (_sulkUntil > now) {                              // petted while sulking → coax → forgive
@@ -1405,7 +1446,6 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         return;
     }
     [self setTempPose:@"pat" duration:1.5 bubble:[self lineForPose:@"pat" extraKey:nil]];
-    [[CPPetExtras shared] applyPatForCharacter:[self charIdForInfo:self.currentModel]];
     if ([self hapticsOn]) {
         UIImpactFeedbackGenerator *h = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         [h impactOccurred];
@@ -1508,9 +1548,80 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 }
 
 // v1.14: 双指在宠物头上画圈 → 划圈摸头
+- (void)cancelCatch {
+    if (!_catchBall) return;
+    UIView *old = _catchBall;
+    _catchBall = nil;
+    [old.layer removeAllAnimations];
+    [old removeFromSuperview];
+    [_flipContainer.layer removeAnimationForKey:@"cp.catch"];
+}
+
+- (void)catchBall:(CGFloat)dx {
+    if (_catchBall || _menuPresented || _window.hidden || _dockPeeked || _state == CPPetStateSleeping || _roaming) return;
+    UIView *host = _petView.superview;
+    if (!host) return;
+    CGPoint origin = _petView.center;
+    CGFloat dir = dx > 0 ? 1 : -1;
+    CGFloat room = dir > 0 ? host.bounds.size.width-origin.x : origin.x;
+    if (room < 74) dir = -dir;
+    room = dir > 0 ? host.bounds.size.width-origin.x : origin.x;
+    CGFloat reach = MIN(112, room-24);
+    if (reach < 30) return;
+    BOOL reduced = UIAccessibilityIsReduceMotionEnabled();
+    if (reduced) reach = 12;
+    CGFloat distance = dir * reach;
+    UIView *ball = [[UIView alloc] initWithFrame:CGRectMake(0,0,16,16)];
+    _catchBall = ball;
+    ball.userInteractionEnabled = NO;
+    ball.backgroundColor = UIColor.systemOrangeColor;
+    ball.layer.borderWidth = 1.6;
+    ball.layer.borderColor = UIColor.whiteColor.CGColor;
+    ball.layer.cornerRadius = 8;
+    ball.center = origin;
+    [host addSubview:ball];
+    NSTimeInterval dur = reduced ? 0.28 : 1.12;
+    [self setTempPose:@"running" duration:dur+0.05 bubble:nil];
+    CAKeyframeAnimation *run = [CAKeyframeAnimation animationWithKeyPath:@"position.x"];
+    run.additive = YES;
+    run.values = @[@0,@0,@(distance),@(distance),@0];
+    run.keyTimes = @[@0,@0.15,@0.55,@0.65,@1];
+    run.duration = dur;
+    [_flipContainer.layer addAnimation:run forKey:@"cp.catch"];
+    __weak typeof(self) weak = self;
+    [UIView animateKeyframesWithDuration:dur delay:0 options:UIViewKeyframeAnimationOptionAllowUserInteraction animations:^{
+        [UIView addKeyframeWithRelativeStartTime:0 relativeDuration:0.23 animations:^{
+            ball.center = CGPointMake(origin.x+distance*0.6, MAX(12, origin.y-(reduced?0:36)));
+        }];
+        [UIView addKeyframeWithRelativeStartTime:0.23 relativeDuration:0.22 animations:^{
+            ball.center = CGPointMake(origin.x+distance, origin.y+6);
+        }];
+        [UIView addKeyframeWithRelativeStartTime:0.55 relativeDuration:0.1 animations:^{ ball.alpha = 0; }];
+    } completion:^(BOOL finished) {
+        typeof(self) s = weak;
+        if (!s || s->_catchBall != ball) return;
+        [s cancelCatch];
+        if (!finished || s->_menuPresented || s->_window.hidden) return;
+        [[CPPetExtras shared] applyPlayForCharacter:[s charIdForInfo:s.currentModel]];
+        [s setTempPose:@"happy" duration:1.6 bubble:nil];
+        if ([s hapticsOn]) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    }];
+}
+
 - (void)onPatCircle:(UIPanGestureRecognizer *)g {
     _lastInteraction = CFAbsoluteTimeGetCurrent();
     if (_dockPeeked) return;
+    CGPoint delta = [g translationInView:_petView.superview];
+    if (g.state == UIGestureRecognizerStateBegan) {
+        _twoFingerStart = CACurrentMediaTime();
+        _circleDone = NO;
+        _maxSwipeY = 0;
+    }
+    _maxSwipeY = MAX(_maxSwipeY, fabs(delta.y));
+    if (g.state == UIGestureRecognizerStateEnded && CPShouldCatch(delta.x, _maxSwipeY, CACurrentMediaTime()-_twoFingerStart, _circleDone)) {
+        [self catchBall:delta.x];
+        return;
+    }
     CGPoint p = [g locationInView:_petView];
     CGPoint c = CGPointMake(_petView.bounds.size.width / 2, _petView.bounds.size.height * 0.35);
     CGFloat ang = atan2(p.y - c.y, p.x - c.x);
@@ -1526,6 +1637,8 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         _patLastAngle = ang;
         _patCircleAccum += d;
         if (fabs(_patCircleAccum) >= 2 * M_PI) {
+            _circleDone = YES;
+            [[CPPetExtras shared] applyPatForCharacter:[self charIdForInfo:self.currentModel]];
             _patCircleAccum = 0;
             [self setTempPose:@"coaxed" duration:1.6 bubble:[self lineForPose:@"pat" extraKey:nil]];
             if ([self hapticsOn]) {
@@ -1860,6 +1973,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 #pragma mark - Menu
 
 - (void)showMenu {
+    [self cancelCatch];
     if (_window == nil || _menuPresented) return;
     // v1.24.4: 键盘弹着时打开面板 → 先把键盘收回去（不然面板只能挤在键盘上方那一截）
     UIView *inp = _activeInput;
@@ -2305,8 +2419,9 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     } completion:^(BOOL finished) {
         typeof(self) s = weakSelf;
         if (s == nil) return;
+        if (!s->_roaming) return;
         s->_roaming = NO;
-        [s savePosition];
+        if (finished) [s savePosition];
         [s addBreathing];
     }];
 }
@@ -2771,7 +2886,7 @@ static BOOL CPTextHasAny(NSString *t, NSArray<NSString *> *keys) {
     long long deltaTokens = [self consumeTokensForSession:sid];
     if (deltaTokens > 0) {
         NSArray<NSNumber *> *tl = [prog feedTokens:(NSInteger)deltaTokens forCharacter:cid];
-        if (tl.count > 0) levelUps = tl;
+        if (tl.count > 0) levelUps = [levelUps arrayByAddingObjectsFromArray:tl];
     }
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -2855,6 +2970,7 @@ static BOOL CPTextHasAny(NSString *t, NSArray<NSString *> *keys) {
 }
 
 - (void)onAppBackground:(NSNotification *)n {
+    [self cancelCatch];
     [self stopMotion];
 }
 

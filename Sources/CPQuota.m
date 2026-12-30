@@ -1,5 +1,6 @@
 // CrossPet Minis: read only Minis' own snapshots. No network, credentials or provider SDK.
 #import "CPPet.h"
+#import "CPRules.h"
 #import <sqlite3.h>
 #import <fnmatch.h>
 
@@ -121,7 +122,13 @@ void CPRecordPetUsage(CPPetModelInfo *model,NSDictionary *response){
     double n=QCount(QD(response[@"usage"])?:QD(response[@"usageMetadata"]));
     dispatch_async(dispatch_get_main_queue(),^{
         NSDate *start=QStart(); NSDictionary *was=QPet(inst,start);
-        NSDictionary *now=@{@"start":start,@"sum":@([was[@"sum"] doubleValue]+(isfinite(n)?n:0)),
+        NSDate *day = [[NSCalendar currentCalendar] startOfDayForDate:NSDate.date];
+        BOOL sameDay = [was[@"day"] isEqual:day];
+        double daily = sameDay ? [was[@"today"] doubleValue] : 0;
+        NSUInteger records = sameDay ? [was[@"records"] unsignedIntegerValue] : 0;
+        BOOL incomplete = sameDay && [was[@"dayPartial"] boolValue];
+        NSDictionary *now=@{@"day":day, @"today":@(daily+(isfinite(n)?n:0)),
+                            @"records":@(records+(isfinite(n)?1:0)), @"dayPartial":@(incomplete||!isfinite(n)),@"start":start,@"sum":@([was[@"sum"] doubleValue]+(isfinite(n)?n:0)),
                             @"partial":@([was[@"partial"] boolValue]||!isfinite(n))};
         [NSUserDefaults.standardUserDefaults setObject:now forKey:QPetKey(inst)];
         [NSNotificationCenter.defaultCenter postNotificationName:QChanged object:nil];
@@ -132,28 +139,42 @@ static NSDictionary *QLocal(NSString *inst,NSString *sid){
     NSDate *start=QStart(); double limit=inst.length?[NSUserDefaults.standardUserDefaults doubleForKey:QBudgetKey(inst)]:0;
     NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/MinisChat/minis.db"];
     sqlite3 *db=NULL; sqlite3_stmt *st=NULL; BOOL exact=NO,partial=NO; int rc=SQLITE_ERROR;
-    double used=0; NSUInteger valid=0;
+    CPUsage stats = {0};
+    NSDate *day = [[NSCalendar currentCalendar] startOfDayForDate:NSDate.date];
+    NSUInteger valid=0;
     if(sqlite3_open_v2(path.fileSystemRepresentation,&db,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK){
         sqlite3_busy_timeout(db,120);
-        const char *account="SELECT token_usage FROM messages WHERE created_at>=?1 AND created_at<?2 AND provider_instance_id=?3 AND (token_usage IS NOT NULL OR role='assistant')";
-        const char *session="SELECT token_usage FROM messages WHERE created_at>=?1 AND created_at<?2 AND session_id=?3 AND (token_usage IS NOT NULL OR role='assistant')";
+        const char *account="SELECT token_usage, created_at FROM messages WHERE created_at>=?1 AND created_at<?2 AND provider_instance_id=?3 AND (token_usage IS NOT NULL OR role='assistant')";
+        const char *session="SELECT token_usage, created_at FROM messages WHERE created_at>=?1 AND created_at<?2 AND session_id=?3 AND (token_usage IS NOT NULL OR role='assistant')";
         exact=inst.length&&sqlite3_prepare_v2(db,account,-1,&st,NULL)==SQLITE_OK;
         if(exact||(sid.length&&sqlite3_prepare_v2(db,session,-1,&st,NULL)==SQLITE_OK)){
             sqlite3_bind_double(st,1,start.timeIntervalSince1970);
             sqlite3_bind_double(st,2,NSDate.date.timeIntervalSince1970+1);
             sqlite3_bind_text(st,3,(exact?inst:sid).UTF8String,-1,SQLITE_TRANSIENT);
             while((rc=sqlite3_step(st))==SQLITE_ROW){@autoreleasepool{
+                BOOL today = sqlite3_column_double(st,1) >= day.timeIntervalSince1970;
                 const void *bytes=sqlite3_column_blob(st,0); int len=sqlite3_column_bytes(st,0);
-                if(!bytes||len<=0||len>65536){partial=YES;continue;}
+                if(!bytes||len<=0||len>65536){CPUsageAdd(&stats,NAN,today);continue;}
                 NSDictionary *u=QD(QJSON([NSData dataWithBytes:bytes length:len]));
                 if([@YES isEqual:u[@"copied"]])continue;
-                double n=QCount(u);if(!isfinite(n)){partial=YES;continue;}
-                used+=n;valid++;
+                double n=QCount(u);
+                CPUsageAdd(&stats,n,today);
+                if(isfinite(n))valid++;
             }}
         }
     }
     if(st)sqlite3_finalize(st);if(db)sqlite3_close_v2(db);
-    if(exact){NSDictionary *pet=QPet(inst,start);used+=[pet[@"sum"] doubleValue];partial|=[pet[@"partial"] boolValue];}
+    double used=stats.month;
+    partial=stats.partial;
+    if(exact){
+        NSDictionary *pet=QPet(inst,start);
+        used+=[pet[@"sum"] doubleValue];partial|=[pet[@"partial"] boolValue];
+        if([day isEqual:pet[@"day"]]){
+            stats.today += [pet[@"today"] doubleValue];
+            stats.count += [pet[@"records"] unsignedIntegerValue];
+            stats.dayPartial |= [pet[@"dayPartial"] boolValue];
+        }
+    }
     NSString *note=exact?@"已记录":@"仅本会话";
     if(rc!=SQLITE_DONE){used=NAN;note=@"暂不可读";}
     else if(partial){note=@"部分记录";if(!valid&&!used)used=NAN;}
@@ -163,11 +184,16 @@ static NSDictionary *QLocal(NSString *inst,NSString *sid){
     NSMutableDictionary *row=[QRow(exact?@"本机月预算 · Token":@"会话本月 · Token",note,limit,used,NAN,NO,YES,NO) mutableCopy];
     row[@"local"]=@YES;row[@"editable"]=@(exact&&rc==SQLITE_DONE);
     if(partial||!isfinite(used))row[@"values"]=@[QText(limit,NO),QText(used,NO),@"—"];
+    if(partial) row[@"ratio"]=@(-1);
+    if(rc!=SQLITE_DONE)row[@"today"]=@"今日用量暂不可读";
+    else if(!stats.count) row[@"today"]=stats.dayPartial?@"今日 · 接口未返回用量":@"今日 · 暂无用量记录";
+    else row[@"today"]=[NSString stringWithFormat:@"今日%@ · %@ Token · %lu 条用量记录%@",
+         exact?@"本机":@"本会话",QText(stats.today,NO),stats.count,stats.dayPartial?@"（部分）":@""];
     return row;
 }
 
 @implementation CPQuotaCard {
-    UILabel *_head,*_hint;
+    UILabel *_head,*_hint,*_daily;
     NSArray<UILabel *> *_digits;
     UIProgressView *_meter;
     UIButton *_edit;
@@ -198,6 +224,8 @@ static NSDictionary *QLocal(NSString *inst,NSString *sid){
     _digits=nums;
     _meter=[[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
     _meter.frame=CGRectMake(14,66,w-28,3);_meter.hidden=YES;[self addSubview:_meter];
+    _daily=[self label:CGRectMake(10,72,w-20,17) size:11];
+    _daily.textAlignment=NSTextAlignmentCenter;
     UIButton *cycle=[UIButton buttonWithType:UIButtonTypeCustom];cycle.frame=CGRectMake(0,0,w-56,74);
     cycle.accessibilityLabel=@"切换额度周期或查看本机预算";[cycle addTarget:self action:@selector(next) forControlEvents:UIControlEventTouchUpInside];[self addSubview:cycle];
     _edit=[UIButton buttonWithType:UIButtonTypeSystem];_edit.frame=CGRectMake(w-56,0,54,44);
@@ -227,11 +255,15 @@ static NSDictionary *QLocal(NSString *inst,NSString *sid){
     if(![_scope isEqual:scope]){_index=0;_scope=scope;_instance=inst;_rows=nil;[self render];}
     NSUInteger gen=++_generation;
     __weak typeof(self) weak=self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{@autoreleasepool{
+    static dispatch_queue_t reader;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{reader=dispatch_queue_create("crosspet.usage", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_UTILITY,0));});
+    dispatch_async(reader,^{@autoreleasepool{
+        if (!weak) return;
         NSArray *all=[QNative(inst,mid) arrayByAddingObject:QLocal(inst,sid)];
         dispatch_async(dispatch_get_main_queue(),^{
             CPQuotaCard *s=weak;if(!s||gen!=s->_generation||!s.window)return;
-            BOOL local=s->_rows.count&&[s->_rows[s->_index][@"local"] boolValue];
+            BOOL local=s->_rows.count>1&&[s->_rows[s->_index][@"local"] boolValue];
             s->_rows=all;s->_index=local?all.count-1:MIN(s->_index,all.count-1);[s render];
         });
     }});
@@ -239,6 +271,7 @@ static NSDictionary *QLocal(NSString *inst,NSString *sid){
 - (void)render {
     NSDictionary *row=_rows.count?_rows[_index]:nil;
     _head.text=row?row[@"title"]:@"正在读取额度…";_hint.text=row[@"note"];
+    _daily.text=[_rows.lastObject objectForKey:@"today"];
     BOOL can=[row[@"editable"] boolValue];_edit.enabled=can||_rows.count>1;
     [_edit setTitle:can?@"预算":(_rows.count>1?@"切换":@"") forState:UIControlStateNormal];
     if(_rows.count>1)_head.text=[NSString stringWithFormat:@"%@  %lu/%lu ›",_head.text,(unsigned long)_index+1,(unsigned long)_rows.count];

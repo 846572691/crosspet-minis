@@ -1,5 +1,7 @@
 // CPPetExtras.m — v1.21.0: 纯本地（NSUserDefaults）状态 / 记忆 / 昨日小记 / 打卡 / 委托 / 小游戏
 #import "CPPetExtras.h"
+#import "CPPetProgress.h"
+#import "CPRules.h"
 
 UIColor *CPThemeColorForChar(NSString * _Nullable charId) {
     static NSDictionary<NSString *, NSNumber *> *hexMap = nil;
@@ -116,7 +118,7 @@ static NSString *CPNowTimeKey(void) {
     st[@"hunger"] = @(MIN(100, [st[@"hunger"] integerValue] + 24));
     st[@"mood"]   = @(MIN(100, [st[@"mood"] integerValue] + 6));
     [self saveStats:st forCharacter:cid];
-    [self recordQuestProgress:@"feed" delta:1];
+    [self recordQuestProgress:@"feed" delta:1 forCharacter:cid];
     [self recordEvent:@"喂了点吃的" forCharacter:cid];
     [self recordDiaryEvent:@"被投喂了一顿" forCharacter:cid];
 }
@@ -126,7 +128,7 @@ static NSString *CPNowTimeKey(void) {
     st[@"mood"]   = @(MIN(100, [st[@"mood"] integerValue] + 16));
     st[@"energy"] = @(MAX(0,   [st[@"energy"] integerValue] - 10));
     [self saveStats:st forCharacter:cid];
-    [self recordQuestProgress:@"play" delta:1];
+    [self recordQuestProgress:@"play" delta:1 forCharacter:cid];
     [self recordEvent:@"一起玩了一会儿" forCharacter:cid];
     [self recordDiaryEvent:@"陪你玩了动作/小游戏" forCharacter:cid];
 }
@@ -135,7 +137,7 @@ static NSString *CPNowTimeKey(void) {
     NSMutableDictionary *st = [self loadAndDecayStats:cid];
     st[@"mood"] = @(MIN(100, [st[@"mood"] integerValue] + 6));
     [self saveStats:st forCharacter:cid];
-    [self recordQuestProgress:@"pat" delta:1];
+    [self recordQuestProgress:@"pat" delta:1 forCharacter:cid];
     [self recordEvent:@"被摸了头" forCharacter:cid];
 }
 
@@ -275,7 +277,7 @@ static NSString * const kMoodLogKey = @"crosspet.mood.history";
     if (kept.count > 14) [kept removeObjectsInRange:NSMakeRange(0, kept.count - 14)];
     [ud setObject:[kept copy] forKey:kMoodLogKey];
 
-    [self applyPatForCharacter:cid];
+    // A mood log is not a physical head pat.
     [self recordEvent:[NSString stringWithFormat:@"情绪打卡：%@", labels[idx]] forCharacter:cid];
     [self recordDiaryEvent:[NSString stringWithFormat:@"今天心情「%@」", labels[idx]] forCharacter:cid];
     return replies[idx];
@@ -298,21 +300,41 @@ static NSString * const kQuestDataKey = @"crosspet.quest.data";
     return [[ud dictionaryForKey:kQuestDataKey] mutableCopy] ?: [NSMutableDictionary dictionary];
 }
 
-- (void)recordQuestProgress:(NSString *)actionKey delta:(NSInteger)delta {
-    if (actionKey.length == 0 || delta <= 0) return;
-    NSMutableDictionary *d = [self ensureQuestDict];
-    NSInteger cur = [d[actionKey] integerValue] + delta;
-    d[actionKey] = @(cur);
-    [[NSUserDefaults standardUserDefaults] setObject:d forKey:kQuestDataKey];
+- (NSArray<NSDictionary *> *)questSpecs {
+    return @[
+        @{@"id": @"feed",  @"title": @"投喂 1 次",   @"target": @1, @"rewardXP": @20},
+        @{@"id": @"play",  @"title": @"陪我玩 2 次动作", @"target": @2, @"rewardXP": @25},
+        @{@"id": @"pat",   @"title": @"摸摸头 3 次",       @"target": @3, @"rewardXP": @15},
+    ];
+}
+
+// Keep the original shared daily checklist; pay the pet that finishes the task.
+- (void)recordQuestProgress:(NSString *)actionKey delta:(NSInteger)delta forCharacter:(NSString *)cid {
+    if (!cid.length || !actionKey.length || delta <= 0) return;
+    @synchronized (self) {
+        for (NSDictionary *spec in [self questSpecs]) {
+            if (![spec[@"id"] isEqual:actionKey]) continue;
+            NSMutableDictionary *d = [self ensureQuestDict];
+            NSString *paidKey = [@"paid." stringByAppendingString:actionKey];
+            CPQuestStep step = CPQuestAdvance([d[actionKey] integerValue], [spec[@"target"] integerValue],
+                                              delta, [d[paidKey] boolValue]);
+            if (!step.pay && step.count == [d[actionKey] integerValue]) return;
+            d[actionKey] = @(step.count);
+            if (step.pay) d[paidKey] = @YES;
+            [NSUserDefaults.standardUserDefaults setObject:d forKey:kQuestDataKey];
+            if (step.pay) {
+                NSInteger reward = [spec[@"rewardXP"] integerValue];
+                [[CPPetProgress shared] addXP:reward forCharacter:cid reason:@"quest"];
+                [self recordDiaryEvent:[NSString stringWithFormat:@"%@ +%ld XP",spec[@"title"],(long)reward] forCharacter:cid];
+            }
+            return;
+        }
+    }
 }
 
 - (NSArray<NSDictionary *> *)dailyQuestsStatus {
     NSDictionary *d = [self ensureQuestDict];
-    NSArray *specs = @[
-        @{@"id": @"feed",  @"title": @"投喂 1 次零食",   @"target": @1, @"rewardXP": @20},
-        @{@"id": @"play",  @"title": @"陪我玩 2 次动作", @"target": @2, @"rewardXP": @25},
-        @{@"id": @"pat",   @"title": @"摸摸头 3 次",       @"target": @3, @"rewardXP": @15},
-    ];
+    NSArray *specs = [self questSpecs];
     NSMutableArray *out = [NSMutableArray array];
     for (NSDictionary *s in specs) {
         NSInteger cur = MIN([s[@"target"] integerValue], [d[s[@"id"]] integerValue]);
@@ -323,6 +345,7 @@ static NSString * const kQuestDataKey = @"crosspet.quest.data";
             @"cur": @(cur),
             @"target": s[@"target"],
             @"done": @(done),
+            @"paid": @([d[[@"paid." stringByAppendingString:s[@"id"]]] boolValue]),
             @"rewardXP": s[@"rewardXP"],
         }];
     }
@@ -332,7 +355,7 @@ static NSString * const kQuestDataKey = @"crosspet.quest.data";
 - (NSString *)dailyQuestsSummaryText {
     NSMutableArray *lines = [NSMutableArray array];
     for (NSDictionary *q in [self dailyQuestsStatus]) {
-        NSString *mark = [q[@"done"] boolValue] ? @"✅" : @"⬜";
+        NSString *mark = [q[@"done"] boolValue] ? ([q[@"paid"] boolValue] ? @"已领" : @"再做一次领奖") : @"·";
         [lines addObject:[NSString stringWithFormat:@"%@ %@ (%@/%@) +%@XP",
                           mark, q[@"title"], q[@"cur"], q[@"target"], q[@"rewardXP"]]];
     }

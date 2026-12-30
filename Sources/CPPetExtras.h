@@ -46,7 +46,7 @@ typedef NS_ENUM(NSInteger, CPPetMoodLevel) {
 - (NSString *)recordMoodCheckIn:(CPPetMoodLevel)level forCharacter:(NSString *)cid;
 
 #pragma mark - 每日 3 个小委托
-- (void)recordQuestProgress:(NSString *)actionKey delta:(NSInteger)delta;
+- (void)recordQuestProgress:(NSString *)actionKey delta:(NSInteger)delta forCharacter:(NSString *)cid;
 - (NSArray<NSDictionary *> *)dailyQuestsStatus;
 - (NSString *)dailyQuestsSummaryText;
 
