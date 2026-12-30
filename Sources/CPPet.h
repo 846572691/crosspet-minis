@@ -84,6 +84,8 @@ NSString * _Nullable CPCharacterForModel(NSString * _Nullable modelId,
 - (void)refreshNow;
 - (void)setActiveSession:(nullable NSString *)sessionId;
 - (long long)tokenUsageForSession:(nullable NSString *)sessionId;
+// v1.27: 该会话最新一条用户消息的文本（语气感知用）；outId 返回消息 id
+- (nullable NSString *)latestUserMessageForSession:(nullable NSString *)sessionId outId:(NSString * _Nullable * _Nullable)outId;
 - (NSString *)diagnostics;
 @end
 

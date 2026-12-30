@@ -252,6 +252,52 @@ static long long CPUsageNum(NSDictionary *d, NSArray<NSString *> *keys) {
     return total;
 }
 
+// v1.27: parts_json 里提取纯文本（{"type":"text","text":"..."} 数组，兼容嵌套）
+static void CPCollectPartsText(id obj, NSMutableString *out) {
+    if ([obj isKindOfClass:[NSArray class]]) {
+        for (id x in (NSArray *)obj) CPCollectPartsText(x, out);
+    } else if ([obj isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *d = (NSDictionary *)obj;
+        NSString *type = [d[@"type"] isKindOfClass:[NSString class]] ? d[@"type"] : nil;
+        id tx = d[@"text"];
+        if ([tx isKindOfClass:[NSString class]] && (type == nil || [type isEqualToString:@"text"])) {
+            if (out.length > 0) [out appendString:@"\n"];
+            [out appendString:(NSString *)tx];
+            return;
+        }
+        for (id k in d) {
+            if ([k isEqual:@"text"]) continue;
+            CPCollectPartsText(d[k], out);
+        }
+    }
+}
+
+- (NSString *)latestUserMessageForSession:(NSString *)sid outId:(NSString **)outId {
+    if (sid.length == 0) return nil;
+    sqlite3 *db = [self db];
+    if (db == NULL) return nil;
+    sqlite3_stmt *st = NULL;
+    NSString *text = nil;
+    const char *sql = "SELECT id, parts_json FROM messages WHERE session_id = ? AND role = 'user' ORDER BY sort_order DESC LIMIT 1";
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, sid.UTF8String, -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(st) == SQLITE_ROW) {
+            const unsigned char *idc = sqlite3_column_text(st, 0);
+            const unsigned char *pj  = sqlite3_column_text(st, 1);
+            if (outId != NULL && idc != NULL) *outId = [NSString stringWithUTF8String:(const char *)idc];
+            if (pj != NULL) {
+                NSData *d = [NSData dataWithBytes:pj length:strlen((const char *)pj)];
+                id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL];
+                NSMutableString *ms = [NSMutableString string];
+                CPCollectPartsText(obj, ms);
+                text = [ms copy];
+            }
+        }
+        sqlite3_finalize(st);
+    }
+    return text;
+}
+
 - (NSDictionary *)bindingFromDB:(NSString *)sid {
     NSString *json = [self dbSingleText:@"SELECT model_binding FROM sessions WHERE id = ?" arg:sid];
     if (json.length == 0) return nil;

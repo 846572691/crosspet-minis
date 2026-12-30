@@ -612,10 +612,10 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
     // ---- 2x2 quick action grid ----
     CGFloat tileGap = 10, tileW = (innerW - tileGap) * 0.5, tileH = 54;
     NSArray<NSDictionary *> *tiles = @[
-        @{@"t": @"互动",   @"s": @"摸头 / 戳一戳",              @"i": @"hand.tap.fill",       @"c": self.accent,               @"a": @"pat"},
         @{@"t": @"投喂",   @"s": (hungry ? @"快饿扁了" : @"干饭 · 奶茶 · 点心"), @"i": @"fork.knife", @"c": UIColor.systemOrangeColor, @"a": @"__sub_feed"},
-        @{@"t": @"玩耍",   @"s": @"烟花 · 动作 · 模式",           @"i": @"gamecontroller.fill", @"c": UIColor.systemPurpleColor, @"a": @"__sub_play"},
-        @{@"t": @"聊两句", @"s": @"听我说句话",                 @"i": @"bubble.left.fill",    @"c": UIColor.systemTealColor,   @"a": @"chat"},
+        @{@"t": @"玩耍",   @"s": @"跳舞 · 跳绳 · 打滚",           @"i": @"gamecontroller.fill", @"c": UIColor.systemPurpleColor, @"a": @"__sub_play"},
+        @{@"t": @"聊两句", @"s": @"让 TA 用当前模型说一句",       @"i": @"bubble.left.fill",    @"c": UIColor.systemTealColor,   @"a": @"ai_say"},
+        @{@"t": @"换装",   @"s": @"13 套皮肤随便换",             @"i": @"tshirt.fill",         @"c": UIColor.systemPinkColor,   @"a": @"__sub_skin"},
     ];
     for (NSInteger i = 0; i < (NSInteger)tiles.count; i++) {
         NSDictionary *d = tiles[i];
@@ -1008,32 +1008,10 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
     }
     if ([act isEqualToString:@"__sub_play"]) {
         [self showSubSheetTitle:@"一起玩" rows:@[
-            [[CPPetGroupRow alloc] initWithTitle:@"放烟花 🎆" symbol:@"sparkles" color:UIColor.systemYellowColor detail:@"试试" disclosure:NO action:@"fireworks" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"一直跳舞模式" symbol:@"music.note" color:UIColor.systemPinkColor detail:@"开关" disclosure:NO action:@"mode_dance" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"自由漫步模式" symbol:@"figure.walk" color:self.accent detail:@"开关" disclosure:NO action:@"mode_follow" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"晚安休眠模式" symbol:@"moon.stars.fill" color:UIColor.systemIndigoColor detail:@"开关" disclosure:NO action:@"mode_sleep" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"跳绳" symbol:@"bolt.horizontal.fill" color:UIColor.systemPurpleColor detail:nil disclosure:NO action:@"activity" value:@"rope" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"舞狮" symbol:@"pawprint.fill" color:UIColor.systemOrangeColor detail:nil disclosure:NO action:@"activity" value:@"lion" showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"跳舞" symbol:@"music.note" color:UIColor.systemPinkColor detail:nil disclosure:NO action:@"activity" value:@"dance" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"唱歌" symbol:@"music.mic" color:UIColor.systemTealColor detail:nil disclosure:NO action:@"activity" value:@"sing" showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"跳绳" symbol:@"bolt.horizontal.fill" color:UIColor.systemPurpleColor detail:nil disclosure:NO action:@"activity" value:@"rope" showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"打滚" symbol:@"arrow.triangle.2.circlepath" color:UIColor.systemGreenColor detail:nil disclosure:NO action:@"activity" value:@"roll" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"伸懒腰" symbol:@"arrow.up.and.down" color:UIColor.systemGreenColor detail:nil disclosure:NO action:@"activity" value:@"stretch" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"打哈欠" symbol:@"moon.zzz.fill" color:UIColor.systemIndigoColor detail:nil disclosure:NO action:@"activity" value:@"yawn" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"散步" symbol:@"figure.walk" color:self.accent detail:nil disclosure:NO action:@"activity" value:@"stroll" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"看书" symbol:@"book.fill" color:UIColor.systemBrownColor detail:nil disclosure:NO action:@"activity" value:@"read" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"写东西" symbol:@"square.and.pencil" color:UIColor.systemBrownColor detail:nil disclosure:NO action:@"activity" value:@"write" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"找资料" symbol:@"magnifyingglass" color:self.accent detail:nil disclosure:NO action:@"activity" value:@"search" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"发呆" symbol:@"cloud.fill" color:UIColor.systemGrayColor detail:nil disclosure:NO action:@"activity" value:@"daydream" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"蹦蹦跳" symbol:@"arrow.up.to.line" color:UIColor.systemOrangeColor detail:nil disclosure:NO action:@"activity" value:@"jump" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"转圈圈" symbol:@"arrow.triangle.2.circlepath" color:UIColor.systemPurpleColor detail:nil disclosure:NO action:@"activity" value:@"spin" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"挥挥手" symbol:@"hand.wave.fill" color:self.accent detail:nil disclosure:NO action:@"activity" value:@"wave" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"骄傲" symbol:@"checkmark.seal.fill" color:UIColor.systemOrangeColor detail:nil disclosure:NO action:@"activity" value:@"proud" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"气鼓鼓" symbol:@"flame.fill" color:UIColor.systemRedColor detail:nil disclosure:NO action:@"activity" value:@"puffed" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"委屈" symbol:@"arrow.uturn.backward" color:UIColor.systemGrayColor detail:nil disclosure:NO action:@"activity" value:@"sulk" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"头晕" symbol:@"aqi.medium" color:UIColor.systemPurpleColor detail:nil disclosure:NO action:@"activity" value:@"dizzy" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"思考" symbol:@"lightbulb.fill" color:UIColor.systemYellowColor detail:nil disclosure:NO action:@"activity" value:@"think" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"躺平" symbol:@"bed.double.fill" color:UIColor.systemIndigoColor detail:nil disclosure:NO action:@"activity" value:@"lie" showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"随便玩" symbol:@"sparkles" color:self.accent detail:nil disclosure:NO action:@"activity" value:@"random_play" showLine:NO],
+            [[CPPetGroupRow alloc] initWithTitle:@"伸懒腰" symbol:@"arrow.up.and.down" color:UIColor.systemGreenColor detail:nil disclosure:NO action:@"activity" value:@"stretch" showLine:NO],
         ]];
         return;
     }
@@ -1051,8 +1029,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
             [[CPPetGroupRow alloc] initWithTitle:@"每日幸运签" symbol:@"calendar.badge.clock" color:UIColor.systemYellowColor detail:nil disclosure:NO action:@"fortune" value:nil showLine:NO],
             @"工具",
             [[CPPetGroupRow alloc] initWithTitle:@"设置昵称" symbol:@"person.crop.circle" color:self.accent detail:nil disclosure:NO action:@"nickname" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"透明穿透（点我切）" symbol:@"hand.raised.fingers.spread" color:self.accent detail:nil disclosure:NO action:@"passthrough" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"AI 说一句" symbol:@"sparkles.rectangle.stack" color:self.accent detail:nil disclosure:NO action:@"ai_say" value:nil showLine:NO],
+            [[CPPetGroupRow alloc] initWithTitle:@"透明穿透（点我切）" symbol:@"hand.raised.fingers.spread" color:self.accent detail:nil disclosure:NO action:@"passthrough" value:nil showLine:NO],
         ]];
         return;
     }

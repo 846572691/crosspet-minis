@@ -18,7 +18,7 @@ static NSString * const kManualCharKey = @"crosspet.manualChar";
 static NSString * const kInsanePoseKey = @"crosspet.lastPose";
 static NSString * const kLastFedKey = @"crosspet.lastFed";
 static NSString * const kHapticsKey = @"crosspet.haptics";
-static NSString * const kPetVersion = @"1.26.1";
+static NSString * const kPetVersion = @"1.27.0";
 static NSString * const kDockEdgeKey = @"crosspet.dockEdge";     // left / right / top / bottom
 static NSString * const kDockAutoKey = @"crosspet.dockAuto";     // 自动贴附默认开
 static const CGFloat kDockThreshold = 46.0;                      // 拖松手离边缘多少点以内就吸附
@@ -150,6 +150,8 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     NSString *_lastOptimizedPrompt;
     BOOL _promptOptimizing;
     NSInteger _promptOptGen;
+    NSString *_lastUserMsgId;
+    BOOL _toneCheckPending;
     NSTimeInterval _lastTypeBounce;
     NSTimeInterval _nextBatteryCheck;
     NSTimeInterval _lastBatteryWarn;
@@ -2559,7 +2561,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     }
     if (now >= _nextAutoActivity) {                 // 每 ~2–4 分钟自己找点事做（干饭/跳绳/舞狮/跳舞…）
         _nextAutoActivity = now + 120 + arc4random_uniform(180);
-        NSArray<NSString *> *pool = @[@"rope", @"lion", @"dance", @"sing", @"stroll", @"drink", @"read", @"write", @"search", @"roll", @"jump", @"spin", @"wave", @"proud", @"dizzy", @"think"];
+        NSArray<NSString *> *pool = @[@"rope", @"lion", @"dance", @"sing", @"stroll", @"drink", @"read", @"write", @"search", @"roll", @"jump", @"spin", @"wave", @"proud", @"dizzy", @"think", @"stretch", @"yawn", @"daydream", @"sulk", @"puffed"];
         [self runActivityNamed:pool[arc4random_uniform((uint32_t)pool.count)]];
         return;
     }
@@ -2635,6 +2637,87 @@ typedef NS_ENUM(NSInteger, CPPetState) {
 
 - (void)onBusy:(NSNotification *)n {
     _busyUntil = CFAbsoluteTimeGetCurrent() + 4.5;
+    [self scheduleToneCheck];   // v1.27: 看看用户刚发的消息是什么语气
+}
+
+#pragma mark - v1.27 语气感知
+
+- (void)scheduleToneCheck {
+    if (_toneCheckPending) return;
+    _toneCheckPending = YES;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        typeof(self) s = weakSelf;
+        if (s == nil) return;
+        s->_toneCheckPending = NO;
+        [s checkUserTone];
+    });
+}
+
+- (void)checkUserTone {
+    if (_window.hidden || _menuPresented) return;
+    NSString *sid = self.currentModel.sessionId;
+    if (sid.length == 0) return;
+    NSString *msgId = nil;
+    NSString *text = [[CPModelMonitor shared] latestUserMessageForSession:sid outId:&msgId];
+    if (msgId.length == 0) return;
+    if (_lastUserMsgId == nil) { _lastUserMsgId = [msgId copy]; return; }   // 启动时只记基线，不追认旧消息
+    if ([msgId isEqualToString:_lastUserMsgId]) return;
+    _lastUserMsgId = [msgId copy];
+    [self reactToUserToneText:text];
+}
+
+static BOOL CPTextHasAny(NSString *t, NSArray<NSString *> *keys) {
+    for (NSString *k in keys) {
+        if (k.length > 0 && [t rangeOfString:k options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+    }
+    return NO;
+}
+
+- (void)reactToUserToneText:(NSString *)text {
+    if (text.length == 0) return;
+    NSString *t = text.length > 500 ? [text substringToIndex:500] : text;
+    static NSArray<NSString *> *happy = nil, *angry = nil, *sad = nil, *hurry = nil, *ask = nil, *cheer = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        happy = @[@"谢谢", @"感谢", @"太棒", @"好棒", @"真棒", @"厉害", @"牛", @"赞", @"喜欢", @"爱你", @"哈哈", @"好耶",
+                  @"完美", @"成功", @"搞定", @"nice", @"thanks", @"thank you", @"thx", @"666", @"聪明", @"可爱", @"辛苦", @"不错", @"真好"];
+        angry = @[@"气死", @"烦死", @"无语", @"垃圾", @"真烂", @"好烂", @"错了", @"不行", @"讨厌", @"怎么又", @"卧槽", @"我靠",
+                  @"妈的", @"废物", @"什么鬼", @"离谱", @"服了", @"差劲", @"搞什么", @"又报错", @"又错"];
+        sad   = @[@"好累", @"累死", @"难过", @"想哭", @"唉", @"emo", @"好困", @"睡不着", @"伤心", @"压力", @"难受", @"委屈",
+                  @"焦虑", @"郁闷", @"心累", @"疲惫", @"撑不住", @"好烦", @"崩溃"];
+        hurry = @[@"快点", @"赶紧", @"马上", @"来不及", @"急", @"deadline", @"抓紧", @"快快", @"速度"];
+        ask   = @[@"？", @"?", @"怎么", @"为什么", @"是什么", @"能不能", @"可以吗", @"是不是", @"如何", @"咋", @"吗"];
+        cheer = @[@"加油", @"冲", @"试试", @"开干", @"干吧", @"上吧", @"走起", @"继续"];
+    });
+
+    NSString *pose = nil;
+    if (CPTextHasAny(t, angry)) { pose = @"sulk"; }
+    else if (CPTextHasAny(t, sad)) { pose = @"coaxed"; }
+    else if (CPTextHasAny(t, hurry)) { pose = @"running"; }
+    else if (CPTextHasAny(t, cheer)) { pose = @"proud"; }
+    else if (CPTextHasAny(t, happy)) { pose = @"happy"; }
+    else if (CPTextHasAny(t, ask)) { pose = @"thinking"; }
+
+    if (pose == nil) {   // 没听出情绪：一半概率随机做个小动作，一半什么都不做
+        if (arc4random_uniform(2) == 0) return;
+        NSArray<NSString *> *pool = @[@"hum", @"stretch", @"yawn", @"surprised", @"asking"];
+        pose = pool[arc4random_uniform((uint32_t)pool.count)];
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            typeof(self) s = weakSelf;
+            if (s == nil || s->_window.hidden || s->_menuPresented) return;
+            [s setTempPose:pose duration:1.6 bubble:nil];
+        });
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        typeof(self) s = weakSelf;
+        if (s == nil || s->_window.hidden || s->_menuPresented) return;
+        NSString *line = [s lineForPose:pose extraKey:nil];
+        [s setTempPose:pose duration:2.2 bubble:line];
+    });
 }
 
 - (long long)consumeTokensForSession:(NSString *)sid {
