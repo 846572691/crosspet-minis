@@ -11,15 +11,14 @@ class Regression(unittest.TestCase):
         w=read('CPPetWindow.m').split('- (void)doPat {')[1].split('- (void)triggerDizzyEgg')[0];self.assertLess(w.index('applyPatForCharacter'),w.index('maybeGreetByTimeOfDay'))
     def test_unlocks(self):
         self.assertNotRegex(read('CPPetProgress.m'),r'连戳护盾|全部专属羁绊|双层光晕 · 昨日小记')
-    def test_sql(self):
-        q=read('CPQuota.m');db=sqlite3.connect(':memory:');db.execute('create table messages(token_usage,created_at,provider_instance_id,session_id,role)');db.executemany('insert into messages values(?,?,?,?,?)',[(v,t,p,'s','assistant') for v,t,p in [('y',50,'a'),('prev',99,'a'),('x',100,'a'),('z',101,'b'),(None,150,'a'),('n',200,'a')]])
-        for mode,who,n in [('account','a',4),('session','s',5)]:
-            sql=re.search('const char \\*'+mode+'="(.*?)";',q)[1];rows=db.execute(sql,(50,200,who)).fetchall();self.assertEqual(len(rows),n); self.assertEqual([r[1] for r in rows if r[1]>=100], [100,150] if mode=='account' else [100,101,150]);self.assertNotIn('parts_json',sql)
     def test_rules(self):
         with tempfile.TemporaryDirectory() as temp:
             binary=temp+'/rules';src=Path(__file__).with_name('rules.c');subprocess.run([os.environ.get('CC','cc'),'-std=c99','-Wall','-Werror','-I',str(S),str(src),'-lm','-o',binary],check=True); subprocess.run([binary],check=True)
-    def test_no_gateway(self):
-        q=read('CPQuota.m');self.assertNotRegex(q,'(?i)magpie|https?://|NSURLSession'); self.assertIn('SQLITE_OPEN_READONLY',q); self.assertIn('CPUsageAdd(',q)
+    def test_quota_removed(self):
+        for name in ('CPQuota.m','CPQuota.h','CPQuotaRules.h'):
+            self.assertFalse((S/name).exists(),name)
+        for name in ('CPPetWindow.m','CPPetMenu.m','CPPetAI.m','CPPetModel.m'):
+            self.assertNotIn('CPQuota',read(name));self.assertNotIn('CPRecordPetUsage',read(name))
     def test_gesture(self):
         w=read('CPPetWindow.m');self.assertIn('pan.maximumNumberOfTouches = 1;',w);self.assertIn('circlePan.minimumNumberOfTouches = 2;',w); self.assertIn('CPShouldCatch(',w);self.assertIn('cancelCatch',w)
 if __name__=='__main__':unittest.main()

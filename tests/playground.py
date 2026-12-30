@@ -52,11 +52,12 @@ int main(void) {
     def test_whitelist(self):
         for forbidden in ('dictionaryRepresentation','setPersistentDomain','crosspet.mem.', 'crosspet.ai.', 'crosspet.nickname',
                           'crosspet.mood.', 'crosspet.focus.', 'crosspet.diary.', 'crosspet.petDays.', 'crosspet.monthPet.',
-                          'crosspet.tokenFeed.', 'tokensToday', 'totalTokens', 'tokenCarry', 'sessionId', 'NSURLSession'):
+                          'crosspet.tokenFeed.', 'tokensToday', 'totalTokens', 'tokenCarry', 'sessionId', 'NSURLSession',
+                          'crosspet.monthBudget.', 'CPBudgetMap', 'budgets', 'CC_SHA256'):
             self.assertNotIn(forbidden,a)
         for needed in ('!rules[key]', 'CPValidGroups(values)', 'CPValidValue(values[key]', 'CPBool(v)', 'CPQuestData',
-                       'CPCharacterCatalog.allCharacterIds','crosspet.avoidDisabled','crosspet.monthBudget.', 'CPBudgetMap(salt)',
-                       'plan[map[tag]]', 'CC_SHA256(', 'CPFileMax', 'S_ISREG', 'O_NOFOLLOW', 'fields == CPFieldCount'):
+                       'CPCharacterCatalog.allCharacterIds','crosspet.avoidDisabled',
+                       'CPFileMax', 'S_ISREG', 'O_NOFOLLOW', 'fields == CPFieldCount'):
             self.assertIn(needed,a)
 
     def test_confirmation_undo(self):

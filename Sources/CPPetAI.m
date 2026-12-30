@@ -7,7 +7,6 @@
 //   - 支持协议：OpenAI 兼容 /chat/completions、OpenAI Responses /responses、
 //              Anthropic /v1/messages、Gemini generateContent
 #import "CPPetAI.h"
-#import "CPQuota.h"
 #import <Security/Security.h>
 #import <sqlite3.h>
 
@@ -362,7 +361,6 @@ static void CPSetAIFinish(NSString *finish) {
             }
             if (![obj isKindOfClass:[NSDictionary class]]) { done(nil, @"返回不是 JSON"); return; }
             NSDictionary *d = (NSDictionary *)obj;
-            CPRecordPetUsage(model, d);
             NSString *text = nil;
             NSString *finish = nil;
             if ([kind isEqualToString:@"anthropic"]) {

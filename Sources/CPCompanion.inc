@@ -67,11 +67,6 @@
         if (message.length) [self showBubble:message duration:4];
     });
 }
-- (void)quotaWarning:(NSNotification *)note {
-    if (![note.object isKindOfClass:NSString.class]) return;
-    if (!_quotaAlerts) _quotaAlerts=[NSMutableArray array];
-    if (_quotaAlerts.count<12) [_quotaAlerts addObject:[note.object copy]];
-}
 - (void)workPhase:(NSNotification *)n {
     NSString *sid=n.userInfo[@"sessionId"];
     if (sid.length && ![sid isEqual:self.currentModel.sessionId]) return;

@@ -2,14 +2,12 @@
 #import "CPArchive.h"
 #import "CPPet.h"
 #import "CPPetProgress.h"
-#import <CommonCrypto/CommonDigest.h>
 #import <sys/stat.h>
 #import <fcntl.h>
 #import <unistd.h>
 #import <math.h>
 
 static const NSUInteger CPFileMax = 65536;
-static NSString *const CPBudgetPrefix = @"crosspet.monthBudget.";
 static NSString *const CPFormat = @"CrossPet.Minis";
 
 static BOOL CPBool(id v) {
@@ -102,34 +100,6 @@ static BOOL CPValidValue(id v, id rule) {
 
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-// Resolve a salted budget tag ONLY to an existing, configured instance. Never
-// write a defaults key constructed from an identifier supplied by a file.
-@interface CPModelMonitor (CPArchiveInstances)
-- (NSArray<NSDictionary *> *)instances;
-@end
-static NSDictionary *CPBudgetMap(NSString *salt) {
-    CPModelMonitor *monitor = CPModelMonitor.shared;
-    NSMutableSet *ids = [NSMutableSet set];
-    if ([monitor respondsToSelector:@selector(instances)]) {
-        for (NSDictionary *row in monitor.instances) {
-            if (![row isKindOfClass:NSDictionary.class]) continue;
-            id name = row[@"id"];
-            if ([name isKindOfClass:NSString.class] && [name length]) [ids addObject:name];
-        }
-    }
-    if (monitor.current.instanceId.length) [ids addObject:monitor.current.instanceId];
-    NSMutableDictionary *keys = [NSMutableDictionary dictionary];
-    for (NSString *name in ids) {
-        if (name.length > 256) continue;
-        NSData *input = [[salt stringByAppendingString:name] dataUsingEncoding:NSUTF8StringEncoding];
-        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-        CC_SHA256(input.bytes, (CC_LONG)input.length, digest);
-        NSString *tag = [[NSData dataWithBytes:digest length:sizeof digest] base64EncodedStringWithOptions:0];
-        keys[tag] = [CPBudgetPrefix stringByAppendingString:name];
-    }
-    return keys;
-}
-
 static BOOL CPValidGroups(NSDictionary *values) {
     if (!!values[@"crosspet.quest.day"] != !!values[@"crosspet.quest.data"]) return NO;
     for (NSString *cid in CPPets()) {
@@ -150,33 +120,22 @@ static BOOL CPValidGroups(NSDictionary *values) {
     return YES;
 }
 
-static NSDictionary *CPImportPlan(NSDictionary *root, NSUInteger *skipped) {
-    if (![root isKindOfClass:NSDictionary.class] || root.count != 5 || ![CPFormat isEqual:root[@"format"]] ||
-        !CPNumber(root[@"version"],1,1,YES)) return nil;
-    NSString *salt = root[@"salt"];
-    NSDictionary *values = root[@"values"], *budgets = root[@"budgets"];
-    if (![salt isKindOfClass:NSString.class] || salt.length != 36 || ![[NSUUID alloc] initWithUUIDString:salt] ||
-        ![values isKindOfClass:NSDictionary.class] || ![budgets isKindOfClass:NSDictionary.class] || budgets.count > 128) return nil;
+static NSDictionary *CPImportPlan(NSDictionary *root) {
+    if (![root isKindOfClass:NSDictionary.class] || root.count != 3 || ![CPFormat isEqual:root[@"format"]] ||
+        !CPNumber(root[@"version"],2,2,YES)) return nil;
+    NSDictionary *values = root[@"values"];
+    if (![values isKindOfClass:NSDictionary.class]) return nil;
     NSDictionary *rules = CPRulesForSave();
     if (values.count > rules.count) return nil;
     for (NSString *key in values) if (!rules[key] || !CPValidValue(values[key],rules[key])) return nil;
     if (!CPValidGroups(values)) return nil;
-    NSMutableDictionary *plan = [values mutableCopy];
-    NSDictionary *map = CPBudgetMap(salt);
-    for (NSString *tag in budgets) {
-        if (tag.length != 44 || [[[NSData alloc] initWithBase64EncodedString:tag options:0] length] != CC_SHA256_DIGEST_LENGTH ||
-            !CPNumber(budgets[tag],1,99999999999999LL,YES)) return nil;
-        if (map[tag]) plan[map[tag]] = budgets[tag];
-        else ++*skipped;
-    }
-    return plan.count ? [plan copy] : nil;
+    return values.count ? [values copy] : nil;
 }
 
 static NSData *CPExportData(void) {
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    NSString *salt = NSUUID.UUID.UUIDString;
-    NSDictionary *rules = CPRulesForSave(), *map = CPBudgetMap(salt);
-    NSMutableDictionary *values = [NSMutableDictionary dictionary], *budgets = [NSMutableDictionary dictionary];
+    NSDictionary *rules = CPRulesForSave();
+    NSMutableDictionary *values = [NSMutableDictionary dictionary];
     for (NSString *key in rules) {
         id value = [ud objectForKey:key];
         if (value && CPValidValue(value,rules[key])) values[key] = value;
@@ -191,13 +150,8 @@ static NSData *CPExportData(void) {
             if (![ud objectForKey:key]) values[key] = initial[field];
         }
     }
-    for (NSString *tag in map) {
-        id v = [ud objectForKey:map[tag]];
-        if (CPNumber(v,1,99999999999999LL,YES)) budgets[tag] = v;
-    }
-    NSDictionary *root = @{@"format":CPFormat,@"version":@1,@"values":values,@"salt":salt,@"budgets":budgets};
-    NSUInteger skipped = 0;
-    if (!CPImportPlan(root,&skipped)) return nil;
+    NSDictionary *root = @{@"format":CPFormat,@"version":@2,@"values":values};
+    if (!CPImportPlan(root)) return nil;
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:NSJSONWritingSortedKeys error:NULL];
     return data.length <= CPFileMax ? data : nil;
 }
@@ -337,10 +291,9 @@ static CPArchiveSession *CPActiveArchive;
 }
 
 - (void)confirmDocument:(NSDictionary *)root {
-    NSUInteger skipped = 0;
-    NSDictionary *plan = CPImportPlan(root,&skipped);
+    NSDictionary *plan = CPImportPlan(root);
     if (!plan) { [self finish:@"文件无效、版本不兼容或没有匹配项，未导入。"]; return; }
-    NSString *summary = [NSString stringWithFormat:@"将覆盖文件中匹配的 %lu 项成长、金币、委托、偏好或预算。未列出的项目保留。跳过 %lu 项未匹配的实例预算。仅导入可信文件，可立即撤销。",(unsigned long)plan.count,(unsigned long)skipped];
+    NSString *summary = [NSString stringWithFormat:@"将覆盖文件中匹配的 %lu 项成长、金币、委托或偏好。未列出的项目保留。仅导入可信文件，可立即撤销。",(unsigned long)plan.count];
     [self ask:@"恢复本地存档？" message:summary accept:@"确认恢复" style:UIAlertActionStyleDestructive action:^{
         NSDictionary *old = CPSnapshot(plan);
         if (!CPApply(plan)) {
@@ -383,7 +336,7 @@ static CPArchiveSession *CPActiveArchive;
     _previous = _window.windowScene.keyWindow;
     [_window makeKeyWindow];
     if (_importing) [self openPicker];
-    else [self ask:@"导出本地存档？" message:@"JSON 明文包含成长、状态、金币、委托、外观偏好及已配置服务的月预算。不含聊天、昵称、凭据或用量。请妥善保存。" accept:@"选择保存位置" style:UIAlertActionStyleDefault action:^{ [self openPicker]; }];
+    else [self ask:@"导出本地存档？" message:@"JSON 明文包含成长、状态、金币、委托和外观偏好。不含聊天、昵称、凭据或用量。请妥善保存。" accept:@"选择保存位置" style:UIAlertActionStyleDefault action:^{ [self openPicker]; }];
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
     if (!_picker || controller != _picker) return;

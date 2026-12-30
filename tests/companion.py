@@ -42,7 +42,7 @@ int main(void) {
         self.assertIn('@"cid":cid',c);self.assertIn('if (_focusEnd) return CPPetStateIdle;',w)
     def test_reward_routing(self):
         r=src('CPRewards.inc');self.assertNotIn('consumeTokensForSession',w+r);self.assertIn('@"CPSettledTurn"',w);self.assertIn('charIdForInfo:info',r)
-        self.assertIn('if (credit)',r);self.assertIn('&& !failed',r);self.assertIn('CPQuotaStart();',w)
+        self.assertIn('if (credit)',r);self.assertIn('&& !failed',r);self.assertNotIn('CPQuota',w)
     def test_ledger_route(self):
         model=src('CPPetModel.m'); ledger=src('CPUsageLedger.m')
         for token in ('CPUsageLedger.h','observeSession:','isRootSession:','CPWorkPhaseNotification','CPUserPromptNotification','CPSettledTurnNotification'):

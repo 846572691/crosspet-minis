@@ -10,7 +10,6 @@
 #import "CPPetAI.h"
 #import "CPPetPersona.h"
 #import "CPPetExtras.h"
-#import "CPQuota.h"
 #import "CPArchive.h"
 #import <CoreMotion/CoreMotion.h>
 
@@ -22,7 +21,7 @@ static NSString * const kManualCharKey = @"crosspet.manualChar";
 static NSString * const kInsanePoseKey = @"crosspet.lastPose";
 static NSString * const kLastFedKey = @"crosspet.lastFed";
 static NSString * const kHapticsKey = @"crosspet.haptics";
-static NSString * const kPetVersion = @"1.31.1";
+static NSString * const kPetVersion = @"1.31.2";
 static NSString * const kDockEdgeKey = @"crosspet.dockEdge";     // left / right / top / bottom
 static NSString * const kDockAutoKey = @"crosspet.dockAuto";     // 自动贴附默认开
 static const CGFloat kDockThreshold = 46.0;                      // 拖松手离边缘多少点以内就吸附
@@ -162,7 +161,6 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     BOOL _promptOptimizing;
     NSInteger _promptOptGen;
     NSDate *_focusEnd;
-    NSMutableArray<NSString *> *_quotaAlerts;
     NSString *_phasePose;
     NSMutableArray *_pendingAchievements;
     BOOL _avoiding, _readingPeek, _manualPlacement, _draggingPet;
@@ -214,13 +212,11 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         [nc addObserver:self selector:@selector(onModelChanged:) name:CPModelDidChangeNotification object:nil];
         [nc addObserver:self selector:@selector(onBusy:) name:CPModelBusyNotification object:nil];
         [nc addObserver:self selector:@selector(onLoopEnded:) name:@"CPSettledTurn" object:nil];
-        [nc addObserver:self selector:@selector(quotaWarning:) name:@"CPQuotaWarning" object:nil];
         [nc addObserver:self selector:@selector(workPhase:) name:@"CPWorkPhase" object:nil];
         [nc addObserver:self selector:@selector(onUserPrompt:) name:@"CPUserPrompt" object:nil];
         [nc addObserver:self selector:@selector(onKeyboardShow:) name:UIKeyboardWillChangeFrameNotification object:nil];
         id savedEnd=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"crosspet.focus.active"][@"end"];
         if ([savedEnd isKindOfClass:NSDate.class]) _focusEnd=savedEnd;
-        CPQuotaStart();
         [nc addObserver:self selector:@selector(onSceneActivated:) name:UISceneDidActivateNotification object:nil];
         [nc addObserver:self selector:@selector(onKeyboardShow:) name:UIKeyboardWillShowNotification object:nil];
         [nc addObserver:self selector:@selector(onKeyboardHide:) name:UIKeyboardWillHideNotification object:nil];
@@ -2115,9 +2111,6 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     [self checkFocus];
     if (_window == nil || _window.hidden || _menuPresented) return;
     [self avoidObstructions];
-    if (_quotaAlerts.count && !_focusEnd && (_bubble.hidden || _bubble.alpha<.05) && UIApplication.sharedApplication.applicationState==UIApplicationStateActive) {
-        [self showBubble:_quotaAlerts.firstObject duration:4]; [_quotaAlerts removeObjectAtIndex:0];
-    }
     NSTimeInterval now = CFAbsoluteTimeGetCurrent();
     if (_tempPose != nil) {
         if (now < _tempPoseUntil) return;
