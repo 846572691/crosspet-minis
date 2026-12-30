@@ -4,6 +4,7 @@
 #import "CPPetMenu.h"
 #import "CPPetExtras.h"
 #import "CPPetProgress.h"
+#import "CPQuota.h"
 #import <QuartzCore/QuartzCore.h>
 
 static void CPMenuHaptic(UIImpactFeedbackStyle style) {
@@ -608,6 +609,11 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
                                        tint:UIColor.systemIndigoColor
                                       frame:CGRectMake(12 + (pillW + 6) * 2, 68, pillW, 22)]];
     y += 112;
+
+    // ---- 额度用量卡片（原生快照 + 本机月度 Token 预算） ----
+    CPQuotaCard *quotaCard = [[CPQuotaCard alloc] initWithFrame:CGRectMake(pad, y, innerW, 76) accent:self.accent];
+    [scroll addSubview:quotaCard];
+    y += 76 + 10;
 
     // ---- 2x2 quick action grid ----
     CGFloat tileGap = 10, tileW = (innerW - tileGap) * 0.5, tileH = 54;
