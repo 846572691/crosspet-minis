@@ -1,0 +1,9 @@
+Package: com.crosspet.minisbot
+Name: CrossPet Minis Bot
+Version: 1.0.6
+Architecture: iphoneos-arm64
+Description: CrossPet desk pet for Minis Bot 1.17 (app.openminis.bot) — the mascot follows the model of the active chat session (Claude / GPT / Gemini / DeepSeek / GLM / Qwen / Kimi / Grok / Doubao / MiniMax).
+Maintainer: local build
+Author: built on CrossPet art by lokicorvus
+Section: Tweaks
+Depends: firmware (>= 18.0), mobilesubstrate
