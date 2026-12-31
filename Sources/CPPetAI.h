@@ -4,7 +4,17 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// A lifetime is owned by one automatic review, never by manual calls.
+@interface CPReviewRequest : NSObject
+@property(nonatomic,copy,nullable) BOOL (^valid)(void);
+- (void)cancel;
+@end
+
 @interface CPPetAI : NSObject
++ (void)reviewForModel:(nullable CPPetModelInfo *)model system:(NSString *)systemPrompt
+                  user:(NSString *)userPrompt request:(CPReviewRequest *)request
+            completion:(void (^)(NSString * _Nullable, NSString * _Nullable))completion;
+
 
 /// 用当前会话绑定的模型 provider 发一句话给模型，返回模型生成的一句短文本。
 /// 优先复用 Minis 已配置 provider 的 API key（Keychain）+ baseURL / providerType。

@@ -3,6 +3,7 @@
 // working (AI running → work poses) / sleeping; quadruple-tap cycles the size.
 #import "CPPet.h"
 #import "CPRules.h"
+#import "CPEditRules.h"
 #import "CPCompanionRules.h"
 #import "CPPetMenu.h"
 #import "CPPetBubble.h"
@@ -21,7 +22,7 @@ static NSString * const kManualCharKey = @"crosspet.manualChar";
 static NSString * const kInsanePoseKey = @"crosspet.lastPose";
 static NSString * const kLastFedKey = @"crosspet.lastFed";
 static NSString * const kHapticsKey = @"crosspet.haptics";
-static NSString * const kPetVersion = @"1.31.2";
+static NSString * const kPetVersion = @"1.31.3";
 static NSString * const kDockEdgeKey = @"crosspet.dockEdge";     // left / right / top / bottom
 static NSString * const kDockAutoKey = @"crosspet.dockAuto";     // 自动贴附默认开
 static const CGFloat kDockThreshold = 46.0;                      // 拖松手离边缘多少点以内就吸附
@@ -152,7 +153,14 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     NSTimeInterval _lastBubbleAt;
     NSTimeInterval _nextPeekBubble;
     NSTimeInterval _nextWorkBubble;
-    __weak UIView *_activeInput;
+    __weak UIView *_activeInput, *_editParent;
+    __weak UIWindow *_editWindow;
+    __weak id _editDelegate;
+    BOOL _hadDelegate, _writingPrompt;
+    NSString *_editSession;
+    CPReviewRequest *_review;
+    NSUInteger _editEpoch, _undoEpoch;
+    __weak NSTextStorage *_editStorage;
     NSTimer *_promptDebounceTimer;
     NSInteger _promptCheckGen;
     NSString *_lastCheckedPrompt;
@@ -226,6 +234,11 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         [nc addObserver:self selector:@selector(onTextChanged:) name:UITextViewTextDidChangeNotification object:nil];
         [nc addObserver:self selector:@selector(onInputDidBegin:) name:UITextFieldTextDidBeginEditingNotification object:nil];
         [nc addObserver:self selector:@selector(onInputDidBegin:) name:UITextViewTextDidBeginEditingNotification object:nil];
+        for (NSString *name in @[UITextFieldTextDidEndEditingNotification, UITextViewTextDidEndEditingNotification])
+            [nc addObserver:self selector:@selector(onInputEnd:) name:name object:nil];
+        for (NSString *name in @[@"newChatRequested", @"moveInputToSession", @"CPVisibleSessionChanged", UIApplicationWillResignActiveNotification])
+            [nc addObserver:self selector:@selector(invalidateEditor:) name:name object:nil];
+        [nc addObserver:self selector:@selector(autoPreferenceChanged:) name:@"CPAutoTipChanged" object:nil];
         [[CPModelMonitor shared] start];
         [UIDevice currentDevice].batteryMonitoringEnabled = YES;   // v1.25: 低电量提醒
         _manualChar = [[NSUserDefaults standardUserDefaults] stringForKey:kManualCharKey];
@@ -773,6 +786,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
     NSString *newCid = info.characterId ?: @"";
     BOOL doHandover = charChanged && oldCid.length > 0 && newCid.length > 0 && ![oldCid isEqualToString:newCid];
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.currentModel != info) return;
         [self applyModel:info announce:charChanged];
         if (doHandover) {   // v1.25: 模型切换「交接班」台词
             CPCharacterInfo *o = [CPCharacterCatalog infoForId:oldCid];
@@ -1901,6 +1915,7 @@ typedef NS_ENUM(NSInteger, CPPetState) {
         id av = [ud objectForKey:@"crosspet.promptAutoTip"];
         BOOL on = (av == nil) ? YES : [av boolValue];
         [ud setBool:!on forKey:@"crosspet.promptAutoTip"];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"CPAutoTipChanged" object:nil];
         [self showBubble:(!on ? @"实时提示词建议：开" : @"实时提示词建议：关") duration:2.4];
     } else if ([action isEqualToString:@"chatter_level"]) {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];

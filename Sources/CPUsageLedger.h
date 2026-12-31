@@ -21,6 +21,18 @@ static inline long long CPTokenAdd(long long a, long long b) {
     return b < 0 ? a : (b > LLONG_MAX - a ? LLONG_MAX : a + b);
 }
 
+static inline int CPPrepareEarlier(sqlite3 *db,const char *sid,long long first,
+        long long floor,double start,sqlite3_stmt **out) {
+    const char *sql="SELECT id,token_usage FROM messages WHERE session_id=?1 AND sort_order>=?2 "
+        "AND sort_order<?3 AND created_at>=?4 AND role='assistant' AND token_usage IS NOT NULL";
+    int rc=sqlite3_prepare_v2(db,sql,-1,out,NULL);
+    if (rc==SQLITE_OK) rc=sqlite3_bind_text(*out,1,sid,-1,SQLITE_TRANSIENT);
+    if (rc==SQLITE_OK) rc=sqlite3_bind_int64(*out,2,first);
+    if (rc==SQLITE_OK) rc=sqlite3_bind_int64(*out,3,floor);
+    if (rc==SQLITE_OK) rc=sqlite3_bind_double(*out,4,start);
+    if (rc!=SQLITE_OK) { sqlite3_finalize(*out); *out=NULL; }
+    return rc;
+}
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
 @interface CPUsageLedger : NSObject

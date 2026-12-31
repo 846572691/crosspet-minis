@@ -10,6 +10,19 @@
 #import <Security/Security.h>
 #import <sqlite3.h>
 
+@interface CPReviewRequest ()
+@property(atomic) BOOL cancelled;
+@property(nonatomic,weak) NSURLSessionDataTask *task;
+@end
+@implementation CPReviewRequest
+// Creation, retry admission, binding and cancellation are serial on main.
+- (BOOL)canSend { return !self.cancelled && self.valid && self.valid(); }
+- (void)cancel {
+    self.cancelled = YES;
+    [self.task cancel]; self.task = nil; self.valid = nil;
+}
+@end
+
 @implementation CPPetAI
 
 #pragma mark - helpers
@@ -182,8 +195,15 @@ static void CPSetAIFinish(NSString *finish) {
                      user:userPrompt
                 maxTokens:maxTokens
                   attempt:0
-             origMaxTokens:maxTokens
+             origMaxTokens:maxTokens review:nil
                completion:completion];
+}
+
++ (void)reviewForModel:(CPPetModelInfo *)model system:(NSString *)systemPrompt
+                  user:(NSString *)userPrompt request:(CPReviewRequest *)request
+            completion:(void (^)(NSString *, NSString *))completion {
+    [self cp_sendForModel:model system:systemPrompt user:userPrompt maxTokens:512
+                 attempt:0 origMaxTokens:512 review:request completion:completion];
 }
 
 #pragma mark - request (with retry)
@@ -194,10 +214,12 @@ static void CPSetAIFinish(NSString *finish) {
               maxTokens:(NSInteger)maxTokens
                 attempt:(NSInteger)attempt
            origMaxTokens:(NSInteger)origMaxTokens
+                 review:(CPReviewRequest *)review
              completion:(void (^)(NSString *, NSString *))completion {
+    if (review && ![review canSend]) return;
     void (^done)(NSString *, NSString *) = ^(NSString *text, NSString *err) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (completion != nil) completion(text, err);
+            if (!review.cancelled && completion != nil) completion(text, err);
         });
     };
     CPSetAIStep(@"enter");
@@ -320,6 +342,7 @@ static void CPSetAIFinish(NSString *finish) {
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:req
         completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
             @try {
+            if (review.cancelled) return;
             if (err != nil) {
                 NSString *m = [NSString stringWithFormat:@"网络错误 %ld", (long)err.code];
                 if (err.code == NSURLErrorTimedOut) m = @"请求超时";
@@ -328,7 +351,7 @@ static void CPSetAIFinish(NSString *finish) {
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((0.8 * (attempt + 1)) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         [wself cp_sendForModel:model system:systemPrompt user:userPrompt
                                      maxTokens:maxTokens attempt:attempt + 1
-                                 origMaxTokens:origMaxTokens completion:completion];
+                                 origMaxTokens:origMaxTokens review:review completion:completion];
                     });
                     return;
                 }
@@ -343,7 +366,7 @@ static void CPSetAIFinish(NSString *finish) {
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((0.8 * (attempt + 1)) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         [wself cp_sendForModel:model system:systemPrompt user:userPrompt
                                      maxTokens:maxTokens attempt:attempt + 1
-                                 origMaxTokens:origMaxTokens completion:completion];
+                                 origMaxTokens:origMaxTokens review:review completion:completion];
                     });
                     return;
                 }
@@ -424,7 +447,7 @@ static void CPSetAIFinish(NSString *finish) {
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         [wself cp_sendForModel:model system:systemPrompt user:userPrompt
                                      maxTokens:next attempt:attempt + 1
-                                 origMaxTokens:origMaxTokens completion:completion];
+                                 origMaxTokens:origMaxTokens review:review completion:completion];
                     });
                     return;
                 }
@@ -450,6 +473,8 @@ static void CPSetAIFinish(NSString *finish) {
                 done(nil, @"响应解析失败");
             }
         }];
+    if (review && ![review canSend]) { [task cancel]; return; }
+    review.task = task;
     [task resume];
 }
 

@@ -1166,6 +1166,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
         id v = [ud objectForKey:@"crosspet.promptAutoTip"];
         BOOL on = (v == nil) ? YES : [v boolValue];
         [ud setBool:!on forKey:@"crosspet.promptAutoTip"];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"CPAutoTipChanged" object:nil];
         [(CPPetGroupRow *)sender setDetailText:(!on ? @"开" : @"关")];
         return;
     }

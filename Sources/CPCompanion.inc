@@ -5,7 +5,10 @@
     [self cancelRoamIfNeeded];
 }
 - (void)startFocus:(NSInteger)minutes {
-    if (minutes < 1 || minutes > 180 || _focusEnd) return;
+    if (minutes < 1 || minutes > 180) return;
+    // Dismissal and the next preset callback run before the next tick.
+    [self checkFocus];
+    if (_focusEnd) { [self showBubble:@"上一轮专注尚未结束" duration:2]; return; }
     [self resetModes];
     _focusEnd = [NSDate dateWithTimeIntervalSinceNow:minutes*60];
     NSString *cid=[self charIdForInfo:self.currentModel];
