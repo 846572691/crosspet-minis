@@ -31,17 +31,17 @@
 
 ## 安装
 
-从 Releases 下载（版本 `1.31.3`）：
+从 Releases 下载（版本 `1.31.4`）：
 
 | 文件 | 用途 |
 |---|---|
-| `com.crosspet.minis_1.31.3_iphoneos-arm64.deb` | 越狱 rootless（Dopamine / palera1n rootless / ElleKit），装到 `/var/jb` |
-| `com.crosspet.minis_1.31.3_iphoneos-arm.deb` | 越狱 rootful（checkra1n / unc0ver 等） |
+| `com.crosspet.minis_1.31.4_iphoneos-arm64.deb` | 越狱 rootless（Dopamine / palera1n rootless / ElleKit），装到 `/var/jb` |
+| `com.crosspet.minis_1.31.4_iphoneos-arm.deb` | 越狱 rootful（checkra1n / unc0ver 等） |
 | `CrossPetMinis.dylib` | 单文件（立绘已内嵌），给注入工具 / IPA 注入用 |
 
 ```sh
-dpkg -i com.crosspet.minis_1.31.3_iphoneos-arm64.deb    # rootless
-dpkg -i com.crosspet.minis_1.31.3_iphoneos-arm.deb      # rootful
+dpkg -i com.crosspet.minis_1.31.4_iphoneos-arm64.deb    # rootless
+dpkg -i com.crosspet.minis_1.31.4_iphoneos-arm.deb      # rootful
 killall -9 Minis
 ```
 

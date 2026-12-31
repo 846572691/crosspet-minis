@@ -217,7 +217,11 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
     _value = value;
     _destructive = [action isEqualToString:@"hide30"];
 
-    _iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol]];
+    UIImage *icon = [UIImage systemImageNamed:symbol];
+    if (!icon && [action isEqualToString:@"avoid"]) {
+        icon = [UIImage systemImageNamed:@"arrow.up.and.down"];
+    }
+    _iconView = [[UIImageView alloc] initWithImage:icon];
     _iconView.tintColor = _destructive ? UIColor.systemRedColor : color;
     _iconView.contentMode = UIViewContentModeScaleAspectFit;
     _iconView.userInteractionEnabled = NO;
@@ -1066,7 +1070,7 @@ static UIImage *CPAutoAvatarImage(CGFloat size, UIColor *accent) {
             [[CPPetGroupRow alloc] initWithTitle:@"实时提示词建议" symbol:@"wand.and.stars" color:self.accent detail:(autoTipOn ? @"开" : @"关") disclosure:NO action:@"prompt_autotip" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"话痨程度" symbol:@"bubble.left.and.bubble.right" color:UIColor.systemTealColor detail:chNames[MAX(0, MIN(2, chLv))] disclosure:NO action:@"chatter_level" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"半透明模式" symbol:(passOn ? @"circle.lefthalf.filled" : @"circle") color:self.accent detail:(passOn ? @"开" : @"关") disclosure:NO action:@"passthrough" value:nil showLine:YES],
-            [[CPPetGroupRow alloc] initWithTitle:@"智能避让" symbol:@"arrow.up.left.and.down.right" color:self.accent detail:([ud boolForKey:@"crosspet.avoidDisabled"] ? @"关" : @"开") disclosure:NO action:@"avoid" value:nil showLine:YES],
+            [[CPPetGroupRow alloc] initWithTitle:@"智能避让" symbol:@"arrow.up.left.and.arrow.down.right" color:self.accent detail:([ud boolForKey:@"crosspet.avoidDisabled"] ? @"关" : @"开") disclosure:NO action:@"avoid" value:nil showLine:YES],
             [[CPPetGroupRow alloc] initWithTitle:@"回到默认位置" symbol:@"location.fill" color:UIColor.systemBlueColor detail:nil disclosure:NO action:@"resetpos" value:nil showLine:YES],
 
             [[CPPetGroupRow alloc] initWithTitle:@"隐藏 30 分钟" symbol:@"eye.slash.fill" color:UIColor.systemRedColor detail:nil disclosure:NO action:@"hide30" value:nil showLine:YES],
